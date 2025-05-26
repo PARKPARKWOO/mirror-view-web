@@ -1,0 +1,7 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+React + typescript 기반으로 작성해주고 버전 문제가 발생하지 않도록 신경을 써야한다.
+
