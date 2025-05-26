@@ -1,54 +1,70 @@
-# React + TypeScript + Vite
+# AI 면접 연습 서비스
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+AI 면접관과 함께 실전 면접을 연습할 수 있는 웹 서비스입니다.
 
-Currently, two official plugins are available:
+## 주요 기능
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- 실시간 AI 면접 연습
+- 카카오/네이버 소셜 로그인
+- 실시간 피드백
+- 면접 분석 리포트
 
-## Expanding the ESLint configuration
+## 기술 스택
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- React 18
+- TypeScript
+- Tailwind CSS
+- Vite
+- Axios
 
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+## 시작하기
+
+### 필수 조건
+
+- Node.js 18.0.0 이상
+- npm 또는 yarn
+
+### 설치
+
+1. 저장소 클론
+```bash
+git clone [repository-url]
+cd front-web
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
+2. 의존성 설치
+```bash
+npm install
+# 또는
+yarn install
 ```
+
+
+4. 개발 서버 실행
+```bash
+npm run dev
+# 또는
+yarn dev
+```
+
+5. 빌드
+```bash
+npm run build
+# 또는
+yarn build
+```
+
+## 프로젝트 구조
+
+```
+src/
+  ├── components/     # React 컴포넌트
+  ├── contexts/       # React Context
+  ├── services/       # API 서비스
+  ├── App.tsx         # 메인 앱 컴포넌트
+  └── main.tsx        # 진입점
+```
+
+## 라이선스
+
+MIT
