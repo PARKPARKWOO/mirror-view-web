@@ -7,6 +7,8 @@ const MAX_SAMPLES = WHISPER_SAMPLING_RATE * MAX_AUDIO_LENGTH;
 const Interview: React.FC = () => {
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [isMicOn, setIsMicOn] = useState(true);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [hasCamera, setHasCamera] = useState(true);
   const videoRef = useRef<HTMLVideoElement>(null);
   const workerRef = useRef<Worker | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -70,6 +72,7 @@ const Interview: React.FC = () => {
     if (recorderRef.current) return;
 
     if (navigator.mediaDevices.getUserMedia) {
+      // First try to get both audio and video
       navigator.mediaDevices
         .getUserMedia({ audio: true, video: true })
         .then((mediaStream) => {
@@ -77,6 +80,7 @@ const Interview: React.FC = () => {
           if (videoRef.current) {
             videoRef.current.srcObject = mediaStream;
           }
+          setHasCamera(true);
 
           recorderRef.current = new MediaRecorder(mediaStream);
           audioContextRef.current = new AudioContext({
@@ -97,7 +101,61 @@ const Interview: React.FC = () => {
             }
           };
         })
-        .catch((err) => console.error("Error accessing media devices:", err));
+        .catch((err) => {
+          console.error("Error accessing media devices:", err);
+          
+          // If both audio and video fail, try audio only
+          if (err.name === "NotFoundError" || err.name === "NotAllowedError") {
+            navigator.mediaDevices
+              .getUserMedia({ audio: true, video: false })
+              .then((mediaStream) => {
+                setStream(mediaStream);
+                setHasCamera(false);
+                setDeviceError(null);
+
+                recorderRef.current = new MediaRecorder(mediaStream);
+                audioContextRef.current = new AudioContext({
+                  sampleRate: WHISPER_SAMPLING_RATE,
+                });
+
+                recorderRef.current.onstart = () => {
+                  setChunks([]);
+                };
+
+                recorderRef.current.ondataavailable = (e) => {
+                  if (e.data.size > 0) {
+                    setChunks((prev) => [...prev, e.data]);
+                  } else {
+                    setTimeout(() => {
+                      recorderRef.current?.requestData();
+                    }, 25);
+                  }
+                };
+              })
+              .catch((audioErr) => {
+                console.error("Error accessing audio:", audioErr);
+                let errorMessage = "마이크에 접근할 수 없습니다.";
+                
+                if (audioErr.name === "NotFoundError") {
+                  errorMessage = "마이크를 찾을 수 없습니다. 기기가 연결되어 있는지 확인해주세요.";
+                } else if (audioErr.name === "NotAllowedError") {
+                  errorMessage = "마이크 접근 권한이 거부되었습니다. 브라우저 설정에서 권한을 확인해주세요.";
+                } else if (audioErr.name === "NotReadableError") {
+                  errorMessage = "마이크가 다른 애플리케이션에서 사용 중입니다.";
+                }
+                
+                setDeviceError(errorMessage);
+              });
+          } else {
+            let errorMessage = "카메라나 마이크에 접근할 수 없습니다.";
+            if (err.name === "NotReadableError") {
+              errorMessage = "카메라나 마이크가 다른 애플리케이션에서 사용 중입니다.";
+            }
+            setDeviceError(errorMessage);
+          }
+        });
+    } else {
+      setDeviceError("이 브라우저는 카메라와 마이크를 지원하지 않습니다.");
     }
 
     return () => {
@@ -204,18 +262,37 @@ const Interview: React.FC = () => {
     }
   };
 
+  if (deviceError) {
+    return (
+      <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center">
+        <div className="bg-gray-800 p-8 rounded-lg max-w-md text-center">
+          <h2 className="text-2xl font-bold mb-4">장치 접근 오류</h2>
+          <p className="text-gray-300 mb-6">{deviceError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="bg-blue-500 px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
+          >
+            다시 시도
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       <div className="container mx-auto px-4 py-8">
         <div className="flex justify-between items-center mb-8">
           <h1 className="text-2xl font-bold">AI 면접</h1>
           <div className="flex gap-4">
-            <button
-              onClick={toggleCamera}
-              className={`p-3 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
-            >
-              {isCameraOn ? '카메라 끄기' : '카메라 켜기'}
-            </button>
+            {hasCamera && (
+              <button
+                onClick={toggleCamera}
+                className={`p-3 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
+              >
+                {isCameraOn ? '카메라 끄기' : '카메라 켜기'}
+              </button>
+            )}
             <button
               onClick={toggleMic}
               className={`p-3 rounded-full ${isMicOn ? 'bg-blue-500' : 'bg-red-500'}`}
@@ -228,13 +305,19 @@ const Interview: React.FC = () => {
         <div className="grid grid-cols-2 gap-8">
           {/* 사용자 비디오 */}
           <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="w-full h-full object-cover"
-            />
+            {hasCamera ? (
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="text-4xl font-bold text-gray-600">카메라 없음</div>
+              </div>
+            )}
           </div>
 
           {/* AI 면접관 비디오 */}
