@@ -12,7 +12,7 @@ export const getCurrentUser = async () => {
 
 export const reissueToken = async (refreshToken: string) => {
   try {
-    const response = await fetch('https://woo-auth.duckdns.org/api/v1/auth/token/reissue', {
+    const response = await fetch('https://auth.platformholder.site/api/v1/auth/token/reissue', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

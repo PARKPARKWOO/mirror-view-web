@@ -9,12 +9,12 @@ export default function Login() {
   const { login } = useAuth();
 
   const kakaoLoginUrl = process.env.NODE_ENV === 'development' 
-    ? 'https://woo-auth.duckdns.org/oauth2/authorization/4'
-    : 'https://woo-auth.duckdns.org/oauth2/authorization/4';
+    ? 'https://auth.platformholder.site/oauth2/authorization/4'
+    : 'https://auth.platformholder.site/oauth2/authorization/4';
 
   const naverLoginUrl = process.env.NODE_ENV === 'development' 
-    ? 'https://woo-auth.duckdns.org/oauth2/authorization/7'
-    : 'https://woo-auth.duckdns.org/oauth2/authorization/7';
+    ? 'https://auth.platformholder.site/oauth2/authorization/7'
+    : 'https://auth.platformholder.site/oauth2/authorization/7';
 
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
