@@ -11,12 +11,12 @@ const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
 
   const kakaoLoginUrl = process.env.NODE_ENV === 'development' 
-    ? 'https://woo-auth.duckdns.org/oauth2/authorization/4'
-    : 'https://woo-auth.duckdns.org/oauth2/authorization/4';
+    ? 'https://auth.platformholder.site/oauth2/authorization/4'
+    : 'https://auth.platformholder.site/oauth2/authorization/4';
 
   const naverLoginUrl = process.env.NODE_ENV === 'development' 
-    ? 'https://woo-auth.duckdns.org/oauth2/authorization/7'
-    : 'https://woo-auth.duckdns.org/oauth2/authorization/7';
+    ? 'https://auth.platformholder.site/oauth2/authorization/7'
+    : 'https://auth.platformholder.site/oauth2/authorization/7';
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
