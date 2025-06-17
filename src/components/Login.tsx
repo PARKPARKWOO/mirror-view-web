@@ -1,11 +1,20 @@
 import { useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import SocialLoginButton from './SocialLoginButton';
 
+// 쿠키 유틸 함수
+function getCookie(name: string): string | null {
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; ${name}=`);
+  if (parts.length === 2) {
+    return parts.pop()?.split(';').shift() || null;
+  }
+  return null;
+}
+
 export default function Login() {
   const navigate = useNavigate();
-  const location = useLocation();
   const { login } = useAuth();
 
   const kakaoLoginUrl = process.env.NODE_ENV === 'development' 
@@ -17,34 +26,30 @@ export default function Login() {
     : 'https://auth.platformholder.site/oauth2/authorization/7';
 
   useEffect(() => {
-    const searchParams = new URLSearchParams(location.search);
-    const accessToken = searchParams.get('accessToken');
-    const refreshToken = searchParams.get('refreshToken');
+    const accessToken = getCookie('accessToken');
+    const refreshToken = getCookie('refreshToken');
 
-    console.log('Login - Received tokens:', { accessToken, refreshToken });
+    console.log('Login - Received tokens from cookies:', { accessToken, refreshToken });
     console.log('Login - Full URL:', window.location.href);
 
     if (accessToken && refreshToken) {
       try {
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        
         login({
           accessToken,
           refreshToken,
         });
 
-        console.log('Login - Tokens saved to localStorage');
+        console.log('Login - Tokens loaded from cookies');
         navigate('/', { replace: true });
       } catch (error) {
         console.error('토큰 처리 실패:', error);
         navigate('/', { replace: true });
       }
     } else {
-      console.log('Login - No tokens received');
+      console.log('Login - No tokens found in cookies');
+      navigate('/', { replace: true });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [login, navigate]);
 
   const handleKakaoLogin = () => {
     window.location.href = kakaoLoginUrl;
@@ -54,15 +59,6 @@ export default function Login() {
     window.location.href = naverLoginUrl;
   };
 
-  return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
-      <div className="p-8 bg-white rounded-lg shadow-md">
-        <h2 className="mb-6 text-2xl font-bold text-center text-gray-800">로그인</h2>
-        <div className="flex gap-4 justify-center">
-          <SocialLoginButton provider="kakao" onClick={handleKakaoLogin} />
-          <SocialLoginButton provider="naver" onClick={handleNaverLogin} />
-        </div>
-      </div>
-    </div>
-  );
+  // 로딩 중에는 아무것도 표시하지 않음
+  return null;
 } 
