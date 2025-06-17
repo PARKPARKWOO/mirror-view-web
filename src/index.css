@@ -26,7 +26,7 @@ body {
 
 @layer base {
   body {
-    @apply bg-gray-900 text-white;
+    @apply bg-white text-gray-900;
   }
 }
 
