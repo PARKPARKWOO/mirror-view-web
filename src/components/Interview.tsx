@@ -1,31 +1,205 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+const WHISPER_SAMPLING_RATE = 16_000;
+const MAX_AUDIO_LENGTH = 30; // seconds
+const MAX_SAMPLES = WHISPER_SAMPLING_RATE * MAX_AUDIO_LENGTH;
+
 const Interview: React.FC = () => {
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [isMicOn, setIsMicOn] = useState(true);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [hasCamera, setHasCamera] = useState(true);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+
+  // Speech recognition states
+  const [status, setStatus] = useState<string | null>(null);
+  const [loadingMessage, setLoadingMessage] = useState("");
+  const [transcribedText, setTranscribedText] = useState("");
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [chunks, setChunks] = useState<Blob[]>([]);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [inputText, setInputText] = useState("");
+  const [chatMessages, setChatMessages] = useState<{ text: string; isUser: boolean }[]>([
+    { text: "안녕하세요. 저는 AI 면접관입니다. 면접을 시작하겠습니다.", isUser: false }
+  ]);
+  const [isSending, setIsSending] = useState(false);
 
   useEffect(() => {
-    const startCamera = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      } catch (err) {
-        console.error('Error accessing camera:', err);
+    if (!workerRef.current) {
+      workerRef.current = new Worker(new URL('../workers/speechRecognition.worker.js', import.meta.url), {
+        type: 'module',
+      });
+    }
+
+    const onMessageReceived = (e: MessageEvent) => {
+      switch (e.data.status) {
+        case "loading":
+          setStatus("loading");
+          setLoadingMessage(e.data.data);
+          break;
+        case "ready":
+          setStatus("ready");
+          recorderRef.current?.start();
+          break;
+        case "start":
+          setIsProcessing(true);
+          recorderRef.current?.requestData();
+          break;
+        case "update":
+          break;
+        case "complete":
+          setIsSending(prev => {
+            if (prev) return prev;
+            setIsProcessing(false);
+            setTranscribedText(e.data.output);
+            return prev;
+          });
+          break;
       }
     };
 
-    startCamera();
+    workerRef.current.addEventListener("message", onMessageReceived);
 
     return () => {
-      if (videoRef.current?.srcObject) {
-        const stream = videoRef.current.srcObject as MediaStream;
-        stream.getTracks().forEach(track => track.stop());
-      }
+      workerRef.current?.removeEventListener("message", onMessageReceived);
     };
   }, []);
+
+  useEffect(() => {
+    if (recorderRef.current) return;
+
+    if (navigator.mediaDevices.getUserMedia) {
+      // First try to get both audio and video
+      navigator.mediaDevices
+        .getUserMedia({ audio: true, video: true })
+        .then((mediaStream) => {
+          setStream(mediaStream);
+          if (videoRef.current) {
+            videoRef.current.srcObject = mediaStream;
+          }
+          setHasCamera(true);
+
+          recorderRef.current = new MediaRecorder(mediaStream);
+          audioContextRef.current = new AudioContext({
+            sampleRate: WHISPER_SAMPLING_RATE,
+          });
+
+          recorderRef.current.onstart = () => {
+            setChunks([]);
+          };
+
+          recorderRef.current.ondataavailable = (e) => {
+            if (e.data.size > 0) {
+              setChunks((prev) => [...prev, e.data]);
+            } else {
+              setTimeout(() => {
+                recorderRef.current?.requestData();
+              }, 25);
+            }
+          };
+        })
+        .catch((err) => {
+          console.error("Error accessing media devices:", err);
+          
+          // If both audio and video fail, try audio only
+          if (err.name === "NotFoundError" || err.name === "NotAllowedError") {
+            navigator.mediaDevices
+              .getUserMedia({ audio: true, video: false })
+              .then((mediaStream) => {
+                setStream(mediaStream);
+                setHasCamera(false);
+                setDeviceError(null);
+
+                recorderRef.current = new MediaRecorder(mediaStream);
+                audioContextRef.current = new AudioContext({
+                  sampleRate: WHISPER_SAMPLING_RATE,
+                });
+
+                recorderRef.current.onstart = () => {
+                  setChunks([]);
+                };
+
+                recorderRef.current.ondataavailable = (e) => {
+                  if (e.data.size > 0) {
+                    setChunks((prev) => [...prev, e.data]);
+                  } else {
+                    setTimeout(() => {
+                      recorderRef.current?.requestData();
+                    }, 25);
+                  }
+                };
+              })
+              .catch((audioErr) => {
+                console.error("Error accessing audio:", audioErr);
+                let errorMessage = "마이크에 접근할 수 없습니다.";
+                
+                if (audioErr.name === "NotFoundError") {
+                  errorMessage = "마이크를 찾을 수 없습니다. 기기가 연결되어 있는지 확인해주세요.";
+                } else if (audioErr.name === "NotAllowedError") {
+                  errorMessage = "마이크 접근 권한이 거부되었습니다. 브라우저 설정에서 권한을 확인해주세요.";
+                } else if (audioErr.name === "NotReadableError") {
+                  errorMessage = "마이크가 다른 애플리케이션에서 사용 중입니다.";
+                }
+                
+                setDeviceError(errorMessage);
+              });
+          } else {
+            let errorMessage = "카메라나 마이크에 접근할 수 없습니다.";
+            if (err.name === "NotReadableError") {
+              errorMessage = "카메라나 마이크가 다른 애플리케이션에서 사용 중입니다.";
+            }
+            setDeviceError(errorMessage);
+          }
+        });
+    } else {
+      setDeviceError("이 브라우저는 카메라와 마이크를 지원하지 않습니다.");
+    }
+
+    return () => {
+      recorderRef.current?.stop();
+      recorderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!recorderRef.current) return;
+    if (isProcessing) return;
+    if (status !== "ready") return;
+
+    if (chunks.length > 0) {
+      const blob = new Blob(chunks, { type: recorderRef.current.mimeType });
+      const fileReader = new FileReader();
+
+      fileReader.onloadend = async () => {
+        const arrayBuffer = fileReader.result as ArrayBuffer;
+        const decoded = await audioContextRef.current?.decodeAudioData(arrayBuffer);
+        if (decoded) {
+          let audio = decoded.getChannelData(0);
+          if (audio.length > MAX_SAMPLES) {
+            audio = audio.slice(-MAX_SAMPLES);
+          }
+
+          workerRef.current?.postMessage({
+            type: "generate",
+            data: { audio, language: "ko" },
+          });
+        }
+      };
+      fileReader.readAsArrayBuffer(blob);
+    } else {
+      recorderRef.current?.requestData();
+    }
+  }, [status, isProcessing, chunks]);
+
+  // Update input text when transcription changes
+  useEffect(() => {
+    if (transcribedText) {
+      setInputText(transcribedText);
+    }
+  }, [transcribedText]);
 
   const toggleCamera = () => {
     if (videoRef.current?.srcObject) {
@@ -45,18 +219,80 @@ const Interview: React.FC = () => {
     }
   };
 
+  const startSpeechRecognition = () => {
+    if (status === null) {
+      workerRef.current?.postMessage({ type: "load" });
+      setStatus("loading");
+      setIsSending(false);
+    }
+  };
+
+  const handleSend = () => {
+    const text = inputText?.toString() || '';
+    if (text.trim()) {
+      // Add the message to chat
+      setChatMessages(prev => [...prev, { text, isUser: true }]);
+      
+      // Stop speech recognition if it's active
+      if (status === "ready") {
+        recorderRef.current?.stop();
+        setStatus(null);
+        setChunks([]); // Clear any pending chunks
+        setIsProcessing(false); // Ensure processing is stopped
+        
+        // Use state update callback to ensure we have the latest state
+        setIsSending(prev => {
+          return true;
+        });
+      }
+
+      // Clear all text states
+      setTranscribedText("");
+      setInputText("");
+    }
+  };
+
+  const handleInputClick = () => {
+    if (status === "ready") {
+      recorderRef.current?.stop();
+      setStatus(null);
+      setChunks([]);
+      setIsProcessing(false);
+      setIsSending(false);
+    }
+  };
+
+  if (deviceError) {
+    return (
+      <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center">
+        <div className="bg-gray-800 p-8 rounded-lg max-w-md text-center">
+          <h2 className="text-2xl font-bold mb-4">장치 접근 오류</h2>
+          <p className="text-gray-300 mb-6">{deviceError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="bg-blue-500 px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
+          >
+            다시 시도
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       <div className="container mx-auto px-4 py-8">
         <div className="flex justify-between items-center mb-8">
           <h1 className="text-2xl font-bold">AI 면접</h1>
           <div className="flex gap-4">
-            <button
-              onClick={toggleCamera}
-              className={`p-3 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
-            >
-              {isCameraOn ? '카메라 끄기' : '카메라 켜기'}
-            </button>
+            {hasCamera && (
+              <button
+                onClick={toggleCamera}
+                className={`p-3 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
+              >
+                {isCameraOn ? '카메라 끄기' : '카메라 켜기'}
+              </button>
+            )}
             <button
               onClick={toggleMic}
               className={`p-3 rounded-full ${isMicOn ? 'bg-blue-500' : 'bg-red-500'}`}
@@ -69,13 +305,19 @@ const Interview: React.FC = () => {
         <div className="grid grid-cols-2 gap-8">
           {/* 사용자 비디오 */}
           <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="w-full h-full object-cover"
-            />
+            {hasCamera ? (
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="text-4xl font-bold text-gray-600">카메라 없음</div>
+              </div>
+            )}
           </div>
 
           {/* AI 면접관 비디오 */}
@@ -89,11 +331,13 @@ const Interview: React.FC = () => {
         {/* 채팅 영역 */}
         <div className="mt-8 bg-gray-800 rounded-lg p-4 h-64 overflow-y-auto">
           <div className="space-y-4">
-            <div className="flex justify-start">
-              <div className="bg-blue-500 rounded-lg p-3 max-w-[70%]">
-                안녕하세요. 저는 AI 면접관입니다. 면접을 시작하겠습니다.
+            {chatMessages.map((message, index) => (
+              <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
+                <div className={`rounded-lg p-3 max-w-[70%] ${message.isUser ? 'bg-gray-700' : 'bg-blue-500'}`}>
+                  {message.text}
+                </div>
               </div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -101,13 +345,48 @@ const Interview: React.FC = () => {
         <div className="mt-4 flex gap-4">
           <input
             type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onClick={handleInputClick}
             placeholder="답변을 입력하세요..."
             className="flex-1 bg-gray-800 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <button className="bg-blue-500 px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors">
+          <button 
+            onClick={startSpeechRecognition}
+            className={`p-2 rounded-lg ${status === null ? 'bg-blue-500 hover:bg-blue-600' : 'bg-gray-700'} transition-colors`}
+            title={status === null ? "음성 인식 시작" : "음성 인식 중..."}
+          >
+            <svg 
+              xmlns="http://www.w3.org/2000/svg" 
+              className="h-6 w-6" 
+              fill="none" 
+              viewBox="0 0 24 24" 
+              stroke="currentColor"
+            >
+              <path 
+                strokeLinecap="round" 
+                strokeLinejoin="round" 
+                strokeWidth={2} 
+                d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" 
+              />
+            </svg>
+          </button>
+          <button 
+            onClick={handleSend}
+            className="bg-blue-500 px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
+          >
             전송
           </button>
         </div>
+
+        {/* 로딩 상태 표시 */}
+        {status === "loading" && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center">
+            <div className="bg-gray-800 p-4 rounded-lg">
+              <p className="text-white">{loadingMessage}</p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
