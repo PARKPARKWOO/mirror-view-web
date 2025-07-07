@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { websocketService } from '../utils/websocket';
 
 const WHISPER_SAMPLING_RATE = 16_000;
 const MAX_AUDIO_LENGTH = 30; // seconds
@@ -26,6 +27,44 @@ const Interview: React.FC = () => {
     { text: "안녕하세요. 저는 AI 면접관입니다. 면접을 시작하겠습니다.", isUser: false }
   ]);
   const [isSending, setIsSending] = useState(false);
+
+  // WebSocket 연결 및 메시지 처리
+  useEffect(() => {
+    // WebSocket 연결
+    if (!websocketService.isConnected()) {
+      websocketService.connect();
+    }
+
+    // WebSocket 메시지 핸들러 추가
+    const handleWebSocketMessage = (event: MessageEvent) => {
+      try {
+        const data = JSON.parse(event.data);
+        console.log('Interview - WebSocket 메시지 수신:', data);
+        
+        // 면접 관련 메시지 처리
+        if (data.type === 'interview_question') {
+          setChatMessages(prev => [...prev, { text: data.message, isUser: false }]);
+        } else if (data.type === 'interview_feedback') {
+          setChatMessages(prev => [...prev, { text: data.message, isUser: false }]);
+        }
+      } catch (error) {
+        console.error('Interview - WebSocket 메시지 파싱 오류:', error);
+      }
+    };
+
+    // WebSocket 이벤트 리스너 추가
+    const ws = (websocketService as any).ws;
+    if (ws) {
+      ws.addEventListener('message', handleWebSocketMessage);
+    }
+
+    // 컴포넌트 언마운트 시 이벤트 리스너 제거
+    return () => {
+      if (ws) {
+        ws.removeEventListener('message', handleWebSocketMessage);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!workerRef.current) {
@@ -232,6 +271,14 @@ const Interview: React.FC = () => {
     if (text.trim()) {
       // Add the message to chat
       setChatMessages(prev => [...prev, { text, isUser: true }]);
+      
+      // Send message to WebSocket
+      if (websocketService.isConnected()) {
+        websocketService.send({
+          type: 'interview_answer',
+          message: text
+        });
+      }
       
       // Stop speech recognition if it's active
       if (status === "ready") {
