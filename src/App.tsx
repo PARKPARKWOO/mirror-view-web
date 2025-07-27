@@ -1,25 +1,30 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Home from './components/Home';
 import Interview from './components/Interview';
 import Login from './components/Login';
-import { websocketService } from './utils/websocket';
+import axiosInstance from './axiosInstance';
 
 const App: React.FC = () => {
-  useEffect(() => {
-    // WebSocket 연결 초기화
-    websocketService.connect();
+  const [user, setUser] = useState(null);
 
-    // 컴포넌트 언마운트 시 WebSocket 연결 해제
-    return () => {
-      websocketService.disconnect();
+  useEffect(() => {
+    const fetchUser = async () => {
+      try {
+        const response = await axiosInstance.get('/users/me');
+        setUser(response.data);
+      } catch (error) {
+        console.error('Failed to fetch user', error);
+      }
     };
+
+    fetchUser();
   }, []);
 
   return (
     <Router>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home user={user} />} />
         <Route path="/interview" element={<Interview />} />
         <Route path="/login" element={<Login />} />
         <Route path="/login/callback" element={<Navigate to="/" replace />} />

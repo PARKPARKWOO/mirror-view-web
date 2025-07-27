@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { websocketService } from '../utils/websocket';
 
 const WHISPER_SAMPLING_RATE = 16_000;
@@ -6,10 +7,12 @@ const MAX_AUDIO_LENGTH = 30; // seconds
 const MAX_SAMPLES = WHISPER_SAMPLING_RATE * MAX_AUDIO_LENGTH;
 
 const Interview: React.FC = () => {
+  const navigate = useNavigate();
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [isMicOn, setIsMicOn] = useState(true);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [hasCamera, setHasCamera] = useState(true);
+  const [showExitDialog, setShowExitDialog] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const workerRef = useRef<Worker | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -31,9 +34,7 @@ const Interview: React.FC = () => {
   // WebSocket 연결 및 메시지 처리
   useEffect(() => {
     // WebSocket 연결
-    if (!websocketService.isConnected()) {
-      websocketService.connect();
-    }
+    websocketService.connect();
 
     // WebSocket 메시지 핸들러 추가
     const handleWebSocketMessage = (event: MessageEvent) => {
@@ -58,8 +59,9 @@ const Interview: React.FC = () => {
       ws.addEventListener('message', handleWebSocketMessage);
     }
 
-    // 컴포넌트 언마운트 시 이벤트 리스너 제거
+    // 컴포넌트 언마운트 시 WebSocket 연결 해제 및 이벤트 리스너 제거
     return () => {
+      websocketService.disconnect();
       if (ws) {
         ws.removeEventListener('message', handleWebSocketMessage);
       }
@@ -309,6 +311,19 @@ const Interview: React.FC = () => {
     }
   };
 
+  const handleExitClick = () => {
+    setShowExitDialog(true);
+  };
+
+  const handleConfirmExit = () => {
+    websocketService.disconnect();
+    navigate('/');
+  };
+
+  const handleCancelExit = () => {
+    setShowExitDialog(false);
+  };
+
   if (deviceError) {
     return (
       <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center">
@@ -346,37 +361,34 @@ const Interview: React.FC = () => {
             >
               {isMicOn ? '마이크 끄기' : '마이크 켜기'}
             </button>
+            <button
+              onClick={handleExitClick}
+              className="p-3 rounded-full bg-red-500 hover:bg-red-600 transition-colors"
+            >
+              나가기
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-8">
-          {/* 사용자 비디오 */}
-          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
-            {hasCamera ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-4xl font-bold text-gray-600">카메라 없음</div>
-              </div>
-            )}
-          </div>
-
-          {/* AI 면접관 비디오 */}
-          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+        {/* 메인 사용자 비디오 */}
+        <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden mb-6">
+          {hasCamera ? (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-full h-full object-cover"
+            />
+          ) : (
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="text-4xl font-bold text-gray-600">AI 면접관</div>
+              <div className="text-4xl font-bold text-gray-600">카메라 없음</div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* 채팅 영역 */}
-        <div className="mt-8 bg-gray-800 rounded-lg p-4 h-64 overflow-y-auto">
+        <div className="bg-gray-800 rounded-lg p-4 mb-6 h-64 overflow-y-auto">
           <div className="space-y-4">
             {chatMessages.map((message, index) => (
               <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
@@ -387,6 +399,41 @@ const Interview: React.FC = () => {
             ))}
           </div>
         </div>
+
+        {/* AI 면접관 패널 */}
+        <div className="grid grid-cols-3 gap-4 mb-6">
+          {/* AI 면접관 1 */}
+          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="text-center">
+                <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 1</div>
+                <div className="text-sm text-gray-500">기술 면접관</div>
+              </div>
+            </div>
+          </div>
+
+          {/* AI 면접관 2 */}
+          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="text-center">
+                <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 2</div>
+                <div className="text-sm text-gray-500">인성 면접관</div>
+              </div>
+            </div>
+          </div>
+
+          {/* AI 면접관 3 */}
+          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="text-center">
+              <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 3</div>
+              <div className="text-sm text-gray-500">경력 면접관</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+
 
         {/* 입력 영역 */}
         <div className="mt-4 flex gap-4">
@@ -431,6 +478,30 @@ const Interview: React.FC = () => {
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center">
             <div className="bg-gray-800 p-4 rounded-lg">
               <p className="text-white">{loadingMessage}</p>
+            </div>
+          </div>
+        )}
+
+        {/* 나가기 확인 다이얼로그 */}
+        {showExitDialog && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div className="bg-gray-800 p-6 rounded-lg max-w-md w-full mx-4">
+              <h3 className="text-xl font-bold text-white mb-4">면접 종료</h3>
+              <p className="text-gray-300 mb-6">정말로 면접을 종료하시겠습니까?</p>
+              <div className="flex gap-4 justify-end">
+                <button
+                  onClick={handleCancelExit}
+                  className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+                >
+                  취소
+                </button>
+                <button
+                  onClick={handleConfirmExit}
+                  className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
+                >
+                  종료
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import LoginModal from './LoginModal';
 
-const Home: React.FC = () => {
+interface HomeProps {
+  user: any;
+}
+
+const Home: React.FC<HomeProps> = ({ user }) => {
   const navigate = useNavigate();
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
@@ -46,9 +50,11 @@ const Home: React.FC = () => {
               <a href="#" className="text-white/90 text-xl hover:text-white transition-colors">About us</a>
             </nav>
             <div className="flex items-center space-x-4">
-              <button onClick={handleLogin} className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors">
-                Login
-              </button>
+              {!user && (
+                <button onClick={handleLogin} className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors">
+                  Login
+                </button>
+              )}
               <button className="px-6 py-2 bg-white text-blue-600 rounded-full hover:bg-blue-50 transition-colors">
                 Sign Up
               </button>
@@ -209,4 +215,5 @@ const Home: React.FC = () => {
   );
 };
 
-export default Home; 
+export default Home;
+ 
