@@ -11,14 +11,23 @@ const App: React.FC = () => {
   useEffect(() => {
     const fetchUser = async () => {
       try {
-        const response = await axiosInstance.get('/users/me');
+        const response = await axiosInstance.get('/api/v1/users/me');
         setUser(response.data);
       } catch (error) {
         console.error('Failed to fetch user', error);
       }
     };
 
+    // 초기 사용자 정보 가져오기
     fetchUser();
+
+    // 주기적으로 사용자 정보 갱신 (30초마다)
+    const intervalId = setInterval(fetchUser, 30000);
+
+    // 컴포넌트 언마운트 시 인터벌 정리
+    return () => {
+      clearInterval(intervalId);
+    };
   }, []);
 
   return (

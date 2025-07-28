@@ -2,8 +2,8 @@ import axiosInstance from '../axiosInstance';
 
 export const getCurrentUser = async () => {
   try {
-    const response = await axiosInstance.get('/users');
-    return response.data.data;
+    const response = await axiosInstance.get('/api/v1/users/me');
+    return response.data;
   } catch (error) {
     console.error('사용자 정보 조회 중 오류:', error);
     throw error;

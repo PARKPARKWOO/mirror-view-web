@@ -7,9 +7,7 @@ import type {
 import { reissueToken } from './services/userService';
 
 const axiosInstance = axios.create({
-  baseURL: process.env.NODE_ENV === 'development' 
-    ? 'http://localhost:8080'
-    : 'https://api.example.com',
+  baseURL: 'https://mirror-view.platformholder.site',
 });
 
 axiosInstance.interceptors.request.use(
