@@ -370,10 +370,10 @@ const Interview: React.FC = () => {
           </div>
         </div>
 
-        {/* 메인 레이아웃 - 세로 분할 */}
-        <div className="grid grid-cols-3 gap-6 h-[calc(100vh-200px)]">
-          {/* 왼쪽: 사용자 비디오 */}
-          <div className="relative bg-gray-800 rounded-lg overflow-hidden">
+        {/* 메인 레이아웃 - 세로 배치 */}
+        <div className="space-y-6">
+          {/* 상단: 사용자 비디오 */}
+          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
             {hasCamera ? (
               <video
                 ref={videoRef}
@@ -389,12 +389,12 @@ const Interview: React.FC = () => {
             )}
           </div>
 
-          {/* 중앙: 채팅 영역 */}
-          <div className="bg-gray-800 rounded-lg p-4 overflow-y-auto">
+          {/* 중간: 채팅 영역 */}
+          <div className="bg-gray-800 rounded-lg p-4 h-64 overflow-y-auto">
             <div className="space-y-4">
               {chatMessages.map((message, index) => (
                 <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`rounded-lg p-3 max-w-[90%] ${message.isUser ? 'bg-gray-700' : 'bg-blue-500'}`}>
+                  <div className={`rounded-lg p-3 max-w-[70%] ${message.isUser ? 'bg-gray-700' : 'bg-blue-500'}`}>
                     {message.text}
                   </div>
                 </div>
@@ -402,42 +402,39 @@ const Interview: React.FC = () => {
             </div>
           </div>
 
-          {/* 오른쪽: AI 면접관 패널 */}
-          <div className="grid grid-rows-3 gap-4">
+          {/* 하단: AI 면접관 패널 */}
+          <div className="grid grid-cols-3 gap-4">
             {/* AI 면접관 1 */}
-            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 1</div>
-                  <div className="text-xs text-gray-500">기술 면접관</div>
+                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 1</div>
+                  <div className="text-sm text-gray-500">기술 면접관</div>
                 </div>
               </div>
             </div>
 
             {/* AI 면접관 2 */}
-            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 2</div>
-                  <div className="text-xs text-gray-500">인성 면접관</div>
+                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 2</div>
+                  <div className="text-sm text-gray-500">인성 면접관</div>
                 </div>
               </div>
             </div>
 
             {/* AI 면접관 3 */}
-            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 3</div>
-                  <div className="text-xs text-gray-500">경력 면접관</div>
+                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 3</div>
+                  <div className="text-sm text-gray-500">경력 면접관</div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
-
-
 
         {/* 입력 영역 */}
         <div className="mt-4 flex gap-4">
