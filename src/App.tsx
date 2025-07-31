@@ -13,6 +13,7 @@ const App: React.FC = () => {
     const fetchUser = async () => {
       try {
         const response = await axiosInstance.get('/api/v1/users/me');
+        console.log('User data fetched:', response.data);
         setUser(response.data);
       } catch (error) {
         console.error('Failed to fetch user', error);

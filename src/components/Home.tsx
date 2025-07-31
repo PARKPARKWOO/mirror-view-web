@@ -14,7 +14,9 @@ const Home: React.FC<HomeProps> = ({ user }) => {
 
   // 최초 로그인 시 알림 표시
   useEffect(() => {
+    console.log('Home - User data:', user);
     if (user && (user.resumes?.length === 0 || user.portfolio?.length === 0)) {
+      console.log('Home - Showing upload notification');
       const hasShownNotification = localStorage.getItem('uploadNotificationShown');
       if (!hasShownNotification) {
         setShowUploadNotification(true);
@@ -45,6 +47,12 @@ const Home: React.FC<HomeProps> = ({ user }) => {
     window.location.href = naverLoginUrl;
   };
 
+  // 테스트용: 알림 강제 표시
+  const forceShowNotification = () => {
+    localStorage.removeItem('uploadNotificationShown');
+    setShowUploadNotification(true);
+  };
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-blue-50 to-white">
       {/* 첫 번째 섹션 - Hero 섹션 */}
@@ -62,43 +70,49 @@ const Home: React.FC<HomeProps> = ({ user }) => {
               <a href="#" className="text-white/90 text-xl hover:text-white transition-colors">마이페이지</a>
               <a href="#" className="text-white/90 text-xl hover:text-white transition-colors">About us</a>
             </nav>
-            <div className="flex items-center space-x-4">
-              {!user ? (
-                <>
-                  <button onClick={handleLogin} className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors">
-                    Login
-                  </button>
-                  <button className="px-6 py-2 bg-white text-blue-600 rounded-full hover:bg-blue-50 transition-colors">
-                    Sign Up
-                  </button>
-                </>
-              ) : (
-                <div className="flex items-center space-x-4">
-                  <button 
-                    onClick={() => navigate('/mypage')}
-                    className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors"
-                  >
-                    마이페이지
-                  </button>
-                  <div className="w-10 h-10 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center">
-                    <svg 
-                      xmlns="http://www.w3.org/2000/svg" 
-                      className="h-6 w-6 text-white" 
-                      fill="none" 
-                      viewBox="0 0 24 24" 
-                      stroke="currentColor"
+                          <div className="flex items-center space-x-4">
+                {!user ? (
+                  <>
+                    <button onClick={handleLogin} className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors">
+                      Login
+                    </button>
+                    <button className="px-6 py-2 bg-white text-blue-600 rounded-full hover:bg-blue-50 transition-colors">
+                      Sign Up
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex items-center space-x-4">
+                    <button 
+                      onClick={() => navigate('/mypage')}
+                      className="px-6 py-2 bg-white/20 backdrop-blur-sm text-white rounded-full hover:bg-white/30 transition-colors"
                     >
-                      <path 
-                        strokeLinecap="round" 
-                        strokeLinejoin="round" 
-                        strokeWidth={2} 
-                        d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" 
-                      />
-                    </svg>
+                      마이페이지
+                    </button>
+                    <button 
+                      onClick={forceShowNotification}
+                      className="px-6 py-2 bg-yellow-500 text-white rounded-full hover:bg-yellow-600 transition-colors"
+                    >
+                      테스트 알림
+                    </button>
+                    <div className="w-10 h-10 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center">
+                      <svg 
+                        xmlns="http://www.w3.org/2000/svg" 
+                        className="h-6 w-6 text-white" 
+                        fill="none" 
+                        viewBox="0 0 24 24" 
+                        stroke="currentColor"
+                      >
+                        <path 
+                          strokeLinecap="round" 
+                          strokeLinejoin="round" 
+                          strokeWidth={2} 
+                          d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" 
+                        />
+                      </svg>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
           </header>
 
           {/* 메인 콘텐츠 */}
