@@ -1,16 +1,14 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import { getCurrentUser } from '../services/userService';
+import { getCurrentUser, type UserData } from '../services/userService';
 
 interface User {
-  id: string;
-  email: string;
-  role: string;
+  resumes: any[];
+  portfolio: any[];
 }
 
 interface AuthContextType {
   isAuthenticated: boolean;
   user: User | null;
-  isAdmin: boolean;
   login: (userData: { accessToken: string; refreshToken: string }) => Promise<void>;
   logout: () => void;
 }
@@ -20,7 +18,6 @@ export const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
 
   const initializeAuth = async () => {
@@ -37,7 +34,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           
           setUser(userInfo);
           setIsAuthenticated(true);
-          setIsAdmin(userInfo.role === 'ROLE_ADMIN');
         } catch (error) {
           console.error('사용자 정보 조회 실패:', error);
           setIsAuthenticated(true);
@@ -46,7 +42,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.log('No tokens found in localStorage');
         setIsAuthenticated(false);
         setUser(null);
-        setIsAdmin(false);
       }
     } catch (error) {
       console.error('Auth initialization error:', error);
@@ -68,7 +63,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       
       const userInfo = await getCurrentUser();
       setUser(userInfo);
-      setIsAdmin(userInfo.role === 'ROLE_ADMIN');
     } catch (error) {
       console.error('Login error:', error);
     }
@@ -83,7 +77,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsAuthenticated(false);
       setUser(null);
-      setIsAdmin(false);
     }
   };
 
@@ -96,7 +89,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = {
     isAuthenticated,
     user,
-    isAdmin,
     login,
     logout,
   };

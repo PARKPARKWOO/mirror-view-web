@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import Home from './components/Home';
 import Interview from './components/Interview';
 import Login from './components/Login';
+import MyPage from './components/MyPage';
 import axiosInstance from './axiosInstance';
 
 const App: React.FC = () => {
@@ -37,6 +38,7 @@ const App: React.FC = () => {
         <Route path="/interview" element={<Interview />} />
         <Route path="/login" element={<Login />} />
         <Route path="/login/callback" element={<Navigate to="/" replace />} />
+        <Route path="/mypage" element={<MyPage />} />
       </Routes>
     </Router>
   );

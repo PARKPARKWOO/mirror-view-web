@@ -1,9 +1,35 @@
 import axiosInstance from '../axiosInstance';
 
-export const getCurrentUser = async () => {
+export interface Resume {
+  id: number;
+  userId: string;
+  fileAlias: string;
+  url: string;
+  uploadedAt: string;
+}
+
+export interface Portfolio {
+  id: number;
+  userId: string;
+  fileAlias: string;
+  url: string;
+  uploadedAt: string;
+}
+
+export interface UserData {
+  resumes: Resume[];
+  portfolio: Portfolio[];
+}
+
+export interface UserResponse {
+  data: UserData;
+  success: boolean;
+}
+
+export const getCurrentUser = async (): Promise<UserData> => {
   try {
-    const response = await axiosInstance.get('/api/v1/users/me');
-    return response.data;
+    const response = await axiosInstance.get<UserResponse>('/api/v1/users/me');
+    return response.data.data;
   } catch (error) {
     console.error('사용자 정보 조회 중 오류:', error);
     throw error;

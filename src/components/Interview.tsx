@@ -344,36 +344,58 @@ const Interview: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-900 text-white">
       <div className="container mx-auto px-4 py-8">
-        <div className="flex justify-between items-center mb-8">
+        <div className="flex justify-between items-center mb-4">
           <h1 className="text-2xl font-bold">AI 면접</h1>
           <div className="flex gap-4">
             {hasCamera && (
               <button
                 onClick={toggleCamera}
-                className={`p-3 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
+                className={`p-2 rounded-full ${isCameraOn ? 'bg-blue-500' : 'bg-red-500'}`}
+                title={isCameraOn ? '카메라 끄기' : '카메라 켜기'}
               >
-                {isCameraOn ? '카메라 끄기' : '카메라 켜기'}
+                <svg 
+                  xmlns="http://www.w3.org/2000/svg" 
+                  className="h-5 w-5 text-white" 
+                  fill="none" 
+                  viewBox="0 0 24 24" 
+                  stroke="currentColor"
+                >
+                  <path 
+                    strokeLinecap="round" 
+                    strokeLinejoin="round" 
+                    strokeWidth={2} 
+                    d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" 
+                  />
+                </svg>
               </button>
             )}
             <button
-              onClick={toggleMic}
-              className={`p-3 rounded-full ${isMicOn ? 'bg-blue-500' : 'bg-red-500'}`}
-            >
-              {isMicOn ? '마이크 끄기' : '마이크 켜기'}
-            </button>
-            <button
               onClick={handleExitClick}
-              className="p-3 rounded-full bg-red-500 hover:bg-red-600 transition-colors"
+              className="p-2 rounded-full bg-red-500 hover:bg-red-600 transition-colors"
+              title="나가기"
             >
-              나가기
+              <svg 
+                xmlns="http://www.w3.org/2000/svg" 
+                className="h-5 w-5 text-white" 
+                fill="none" 
+                viewBox="0 0 24 24" 
+                stroke="currentColor"
+              >
+                <path 
+                  strokeLinecap="round" 
+                  strokeLinejoin="round" 
+                  strokeWidth={2} 
+                  d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" 
+                />
+              </svg>
             </button>
           </div>
         </div>
 
         {/* 메인 레이아웃 - 세로 배치 */}
-        <div className="space-y-6">
+        <div className="space-y-4 h-[calc(100vh-200px)] overflow-hidden">
           {/* 상단: 사용자 비디오 */}
-          <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+          <div className="relative w-96 h-64 bg-gray-800 rounded-lg overflow-hidden mx-auto">
             {hasCamera ? (
               <video
                 ref={videoRef}
@@ -384,13 +406,45 @@ const Interview: React.FC = () => {
               />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-4xl font-bold text-gray-600">카메라 없음</div>
+                <div className="text-2xl font-bold text-gray-600">카메라 없음</div>
               </div>
             )}
+            {/* 마이크 버튼 */}
+            <button
+              onClick={toggleMic}
+              className={`absolute bottom-4 right-4 p-3 rounded-full transition-colors ${
+                isMicOn ? 'bg-blue-500 hover:bg-blue-600' : 'bg-red-500 hover:bg-red-600'
+              }`}
+              title={isMicOn ? '마이크 끄기' : '마이크 켜기'}
+            >
+              <svg 
+                xmlns="http://www.w3.org/2000/svg" 
+                className="h-6 w-6 text-white" 
+                fill="none" 
+                viewBox="0 0 24 24" 
+                stroke="currentColor"
+              >
+                {isMicOn ? (
+                  <path 
+                    strokeLinecap="round" 
+                    strokeLinejoin="round" 
+                    strokeWidth={2} 
+                    d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" 
+                  />
+                ) : (
+                  <path 
+                    strokeLinecap="round" 
+                    strokeLinejoin="round" 
+                    strokeWidth={2} 
+                    d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" 
+                  />
+                )}
+              </svg>
+            </button>
           </div>
 
           {/* 중간: 채팅 영역 */}
-          <div className="bg-gray-800 rounded-lg p-4 h-64 overflow-y-auto">
+          <div className="bg-gray-800 rounded-lg p-4 h-48 overflow-y-auto flex-1">
             <div className="space-y-4">
               {chatMessages.map((message, index) => (
                 <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
@@ -403,33 +457,33 @@ const Interview: React.FC = () => {
           </div>
 
           {/* 하단: AI 면접관 패널 */}
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-3 gap-4 h-32">
             {/* AI 면접관 1 */}
-            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 1</div>
-                  <div className="text-sm text-gray-500">기술 면접관</div>
+                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 1</div>
+                  <div className="text-xs text-gray-500">기술 면접관</div>
                 </div>
               </div>
             </div>
 
             {/* AI 면접관 2 */}
-            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 2</div>
-                  <div className="text-sm text-gray-500">인성 면접관</div>
+                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 2</div>
+                  <div className="text-xs text-gray-500">인성 면접관</div>
                 </div>
               </div>
             </div>
 
             {/* AI 면접관 3 */}
-            <div className="relative aspect-video bg-gray-800 rounded-lg overflow-hidden">
+            <div className="relative bg-gray-800 rounded-lg overflow-hidden">
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
-                  <div className="text-2xl font-bold text-gray-600 mb-2">AI 면접관 3</div>
-                  <div className="text-sm text-gray-500">경력 면접관</div>
+                  <div className="text-lg font-bold text-gray-600 mb-1">AI 면접관 3</div>
+                  <div className="text-xs text-gray-500">경력 면접관</div>
                 </div>
               </div>
             </div>
