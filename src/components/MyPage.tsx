@@ -46,16 +46,13 @@ const MyPage: React.FC = () => {
 
   const handleFileDelete = async (fileId: number, type: 'resume' | 'portfolio') => {
     try {
-      // 백엔드에 삭제 API가 구현되면 아래 주석을 해제하고 사용
-      // const endpoint = type === 'resume' ? '/api/v1/users/resume' : '/api/v1/users/portfolio';
-      // const response = await axiosInstance.delete(`${endpoint}/${fileId}`);
-      
-      // 임시로 삭제 기능을 비활성화
-      alert('파일 삭제 기능은 준비 중입니다.');
-      
-      // if (response.data.success) {
-      //   window.location.reload();
-      // }
+      const endpoint = type === 'resume' ? '/api/v1/users/resume' : '/api/v1/users/portfolio';
+      const response = await axiosInstance.delete(`${endpoint}/${fileId}`);
+
+      if (response.data.success) {
+        // 파일 삭제 성공 후 사용자 정보 새로고침
+        window.location.reload();
+      }
     } catch (error) {
       console.error('파일 삭제 실패:', error);
       alert('파일 삭제에 실패했습니다.');
