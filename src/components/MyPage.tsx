@@ -2,20 +2,36 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import axiosInstance from '../axiosInstance';
+import { getChatRooms, type ChatRoom } from '../services/chatService';
 
 const MyPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [resumes, setResumes] = useState<any[]>([]);
   const [portfolio, setPortfolio] = useState<any[]>([]);
+  const [chatRooms, setChatRooms] = useState<ChatRoom[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [isLoadingChatRooms, setIsLoadingChatRooms] = useState(false);
 
   useEffect(() => {
     if (user) {
       setResumes(user.resumes || []);
       setPortfolio(user.portfolio || []);
+      loadChatRooms();
     }
   }, [user]);
+
+  const loadChatRooms = async () => {
+    setIsLoadingChatRooms(true);
+    try {
+      const rooms = await getChatRooms();
+      setChatRooms(rooms);
+    } catch (error) {
+      console.error('채팅방 목록 로드 실패:', error);
+    } finally {
+      setIsLoadingChatRooms(false);
+    }
+  };
 
   const handleFileUpload = async (file: File, type: 'resume' | 'portfolio') => {
     if (!file) return;
@@ -137,7 +153,7 @@ const MyPage: React.FC = () => {
         </div>
 
         {/* 포트폴리오 섹션 */}
-        <div className="bg-white rounded-lg shadow-md p-6">
+        <div className="bg-white rounded-lg shadow-md p-6 mb-6">
           <h2 className="text-2xl font-semibold mb-4">포트폴리오</h2>
           <div className="space-y-4">
             {portfolio.length > 0 ? (
@@ -183,6 +199,70 @@ const MyPage: React.FC = () => {
                 <p className="text-sm text-gray-500 mt-2">PDF, DOC, DOCX, ZIP, RAR 파일 지원</p>
               </label>
             </div>
+          </div>
+        </div>
+
+        {/* 채팅방 기록 섹션 */}
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-2xl font-semibold">채팅방 기록</h2>
+              <p className="text-sm text-gray-500 mt-1">참여했던 인터뷰 채팅방 목록입니다</p>
+            </div>
+            <button
+              onClick={loadChatRooms}
+              disabled={isLoadingChatRooms}
+              className="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors disabled:opacity-50"
+            >
+              {isLoadingChatRooms ? '새로고침 중...' : '새로고침'}
+            </button>
+          </div>
+          <div className="space-y-4">
+            {isLoadingChatRooms ? (
+              <div className="flex items-center justify-center py-8">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
+                <span className="ml-3 text-gray-600">채팅방 목록을 불러오는 중...</span>
+              </div>
+            ) : chatRooms.length > 0 ? (
+              chatRooms.map((room) => (
+                <div key={room.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors border border-gray-200">
+                  <div className="flex items-center space-x-4">
+                    <div className="flex-shrink-0">
+                      <svg className="w-8 h-8 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-gray-900 truncate">채팅방 #{room.id}</p>
+                      <p className="text-sm text-gray-500">생성자: {room.createdBy}</p>
+                      <p className="text-xs text-gray-400">방 ID: {room.id}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => navigate(`/interview/${room.id}`)}
+                      className="px-4 py-2 bg-purple-500 text-white rounded hover:bg-purple-600 transition-colors text-sm font-medium"
+                    >
+                      입장하기
+                    </button>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="text-center py-12">
+                <svg className="w-20 h-20 text-gray-300 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                </svg>
+                <h3 className="text-lg font-medium text-gray-900 mb-2">채팅방 기록이 없습니다</h3>
+                <p className="text-gray-500 mb-4">아직 참여한 인터뷰가 없습니다.</p>
+                <button
+                  onClick={() => navigate('/interview')}
+                  className="px-4 py-2 bg-purple-500 text-white rounded hover:bg-purple-600 transition-colors"
+                >
+                  새로운 인터뷰 시작하기
+                </button>
+              </div>
+            )}
           </div>
         </div>
 

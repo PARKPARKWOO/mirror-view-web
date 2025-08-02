@@ -37,6 +37,7 @@ const App: React.FC = () => {
       <Routes>
         <Route path="/" element={<Home user={user} />} />
         <Route path="/interview" element={<Interview />} />
+        <Route path="/interview/:roomId" element={<Interview />} />
         <Route path="/login" element={<Login />} />
         <Route path="/login/callback" element={<Navigate to="/" replace />} />
         <Route path="/mypage" element={<MyPage />} />

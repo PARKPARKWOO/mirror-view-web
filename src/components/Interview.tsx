@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { websocketService } from '../utils/websocket';
+import { getChatHistory, type ChatMessage } from '../services/chatService';
 
 const WHISPER_SAMPLING_RATE = 16_000;
 const MAX_AUDIO_LENGTH = 30; // seconds
@@ -8,6 +9,7 @@ const MAX_SAMPLES = WHISPER_SAMPLING_RATE * MAX_AUDIO_LENGTH;
 
 const Interview: React.FC = () => {
   const navigate = useNavigate();
+  const { roomId } = useParams<{ roomId?: string }>();
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [isMicOn, setIsMicOn] = useState(true);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -29,12 +31,24 @@ const Interview: React.FC = () => {
   const [chatMessages, setChatMessages] = useState<{ text: string; isUser: boolean }[]>([
     { text: "안녕하세요. 저는 AI 면접관입니다. 면접을 시작하겠습니다.", isUser: false }
   ]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
   // WebSocket 연결 및 메시지 처리
   useEffect(() => {
     // WebSocket 연결
     websocketService.connect();
+    
+    // roomId가 있으면 채팅방 정보 전송 및 히스토리 로드
+    if (roomId) {
+      loadChatHistory(roomId);
+      setTimeout(() => {
+        websocketService.send({
+          type: 'join_room',
+          roomId: roomId
+        });
+      }, 1000); // WebSocket 연결 후 1초 뒤에 전송
+    }
 
     // WebSocket 메시지 핸들러 추가
     const handleWebSocketMessage = (event: MessageEvent) => {
@@ -67,6 +81,25 @@ const Interview: React.FC = () => {
       }
     };
   }, []);
+
+  const loadChatHistory = async (roomId: string) => {
+    setIsLoadingHistory(true);
+    try {
+      const messages = await getChatHistory(roomId);
+      const formattedMessages = messages.map((msg: ChatMessage) => ({
+        text: msg.content,
+        isUser: msg.messageType === 'USER'
+      }));
+      
+      if (formattedMessages.length > 0) {
+        setChatMessages(formattedMessages);
+      }
+    } catch (error) {
+      console.error('채팅방 히스토리 로드 실패:', error);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
 
   useEffect(() => {
     if (!workerRef.current) {
@@ -446,13 +479,20 @@ const Interview: React.FC = () => {
           {/* 중간: 채팅 영역 */}
           <div className="bg-gray-800 rounded-lg p-4 h-48 overflow-y-auto flex-1">
             <div className="space-y-4">
-              {chatMessages.map((message, index) => (
-                <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`rounded-lg p-3 max-w-[70%] ${message.isUser ? 'bg-gray-700' : 'bg-blue-500'}`}>
-                    {message.text}
-                  </div>
+              {isLoadingHistory ? (
+                <div className="flex items-center justify-center py-8">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500"></div>
+                  <span className="ml-3 text-gray-400">채팅 기록을 불러오는 중...</span>
                 </div>
-              ))}
+              ) : (
+                chatMessages.map((message, index) => (
+                  <div key={index} className={`flex ${message.isUser ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`rounded-lg p-3 max-w-[70%] ${message.isUser ? 'bg-gray-700' : 'bg-blue-500'}`}>
+                      {message.text}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
