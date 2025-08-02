@@ -33,21 +33,46 @@ const Interview: React.FC = () => {
   ]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [websocketError, setWebsocketError] = useState<string | null>(null);
 
   // WebSocket 연결 및 메시지 처리
   useEffect(() => {
+    // WebSocket 에러 콜백 설정
+    websocketService.setErrorCallback((error: string) => {
+      setWebsocketError(error);
+    });
+
     // WebSocket 연결
-    websocketService.connect();
-    
-    // roomId가 있으면 채팅방 정보 전송 및 히스토리 로드
-    if (roomId) {
-      loadChatHistory(roomId);
-      setTimeout(() => {
-        websocketService.send({
-          type: 'join_room',
-          roomId: roomId
-        });
-      }, 1000); // WebSocket 연결 후 1초 뒤에 전송
+    try {
+      websocketService.connect();
+      
+      // WebSocket 연결 상태 확인을 위한 타이머
+      const connectionCheckTimer = setTimeout(() => {
+        if (!websocketService.isConnected()) {
+          setWebsocketError('WebSocket 연결에 실패했습니다. 서버와의 연결을 확인해주세요.');
+        }
+      }, 3000); // 3초 후 연결 상태 확인
+      
+      // roomId가 있으면 채팅방 정보 전송 및 히스토리 로드
+      if (roomId) {
+        loadChatHistory(roomId);
+        setTimeout(() => {
+          if (websocketService.isConnected()) {
+            websocketService.send({
+              type: 'join_room',
+              roomId: roomId
+            });
+          } else {
+            setWebsocketError('채팅방 연결에 실패했습니다. 다시 시도해주세요.');
+          }
+        }, 1000); // WebSocket 연결 후 1초 뒤에 전송
+      }
+      
+      return () => {
+        clearTimeout(connectionCheckTimer);
+      };
+    } catch (error) {
+      setWebsocketError('WebSocket 연결 중 오류가 발생했습니다.');
     }
 
     // WebSocket 메시지 핸들러 추가
@@ -392,6 +417,39 @@ const Interview: React.FC = () => {
           >
             다시 시도
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (websocketError) {
+    return (
+      <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center">
+        <div className="bg-gray-800 p-8 rounded-lg max-w-md text-center">
+          <div className="text-red-500 mb-4">
+            <svg className="w-16 h-16 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
+            </svg>
+          </div>
+          <h2 className="text-2xl font-bold mb-4">서버 연결 오류</h2>
+          <p className="text-gray-300 mb-6">{websocketError}</p>
+          <div className="space-y-3">
+            <button
+              onClick={() => {
+                setWebsocketError(null);
+                window.location.reload();
+              }}
+              className="bg-blue-500 px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors mr-3"
+            >
+              다시 시도
+            </button>
+            <button
+              onClick={() => navigate('/')}
+              className="bg-gray-600 px-6 py-2 rounded-lg hover:bg-gray-700 transition-colors"
+            >
+              홈으로 돌아가기
+            </button>
+          </div>
         </div>
       </div>
     );
