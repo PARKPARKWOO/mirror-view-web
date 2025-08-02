@@ -4,6 +4,7 @@ import Home from './components/Home';
 import Interview from './components/Interview';
 import Login from './components/Login';
 import MyPage from './components/MyPage';
+import ChatHistory from './components/ChatHistory';
 import axiosInstance from './axiosInstance';
 
 const App: React.FC = () => {
@@ -38,6 +39,7 @@ const App: React.FC = () => {
         <Route path="/" element={<Home user={user} />} />
         <Route path="/interview" element={<Interview />} />
         <Route path="/interview/:roomId" element={<Interview />} />
+        <Route path="/chat-history/:roomId" element={<ChatHistory />} />
         <Route path="/login" element={<Login />} />
         <Route path="/login/callback" element={<Navigate to="/" replace />} />
         <Route path="/mypage" element={<MyPage />} />

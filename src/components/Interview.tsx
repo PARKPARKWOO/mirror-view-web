@@ -129,6 +129,15 @@ const Interview: React.FC = () => {
             if (prev) return prev;
             setIsProcessing(false);
             setTranscribedText(e.data.output);
+            
+            // Send transcribed text to WebSocket
+            if (websocketService.isConnected() && e.data.output) {
+              websocketService.send({
+                payload: e.data.output,
+                messageType: "TEXT"
+              });
+            }
+            
             return prev;
           });
           break;
@@ -298,6 +307,13 @@ const Interview: React.FC = () => {
       workerRef.current?.postMessage({ type: "load" });
       setStatus("loading");
       setIsSending(false);
+      
+      // Send message to indicate speech recognition is starting
+      if (websocketService.isConnected()) {
+        websocketService.send({
+          messageType: "SPEECH_START"
+        });
+      }
     }
   };
 
@@ -310,8 +326,8 @@ const Interview: React.FC = () => {
       // Send message to WebSocket
       if (websocketService.isConnected()) {
         websocketService.send({
-          type: 'interview_answer',
-          message: text
+          payload: text,
+          messageType: "TEXT"
         });
       }
       
@@ -341,6 +357,13 @@ const Interview: React.FC = () => {
       setChunks([]);
       setIsProcessing(false);
       setIsSending(false);
+      
+      // Send SUSPEND message to stop speech recognition
+      if (websocketService.isConnected()) {
+        websocketService.send({
+          messageType: "SUSPEND"
+        });
+      }
     }
   };
 

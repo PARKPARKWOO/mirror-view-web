@@ -240,10 +240,10 @@ const MyPage: React.FC = () => {
                   </div>
                   <div className="flex items-center space-x-2">
                     <button
-                      onClick={() => navigate(`/interview/${room.id}`)}
+                      onClick={() => navigate(`/chat-history/${room.id}`)}
                       className="px-4 py-2 bg-purple-500 text-white rounded hover:bg-purple-600 transition-colors text-sm font-medium"
                     >
-                      입장하기
+                      기록 보기
                     </button>
                   </div>
                 </div>

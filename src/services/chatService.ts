@@ -11,11 +11,14 @@ export interface ChatRoomResponse {
   message?: string;
 }
 
+export interface ChatMessageKey {
+  // ChatMessageKey 구조는 서버에서 정의된 대로 사용
+}
+
 export interface ChatMessage {
-  id: string;
-  content: string;
+  id: ChatMessageKey;
   sender: string;
-  timestamp: string;
+  content: string;
   messageType: 'USER' | 'AI';
 }
 
