@@ -70,21 +70,6 @@ const Interview: React.FC = () => {
         }
       }, 3000); // 3초 후 연결 상태 확인
       
-      // roomId가 있으면 채팅방 정보 전송 및 히스토리 로드
-      if (roomId) {
-        loadChatHistory(roomId);
-        setTimeout(() => {
-          if (websocketService.isConnected()) {
-            websocketService.send({
-              type: 'join_room',
-              roomId: roomId
-            });
-          } else {
-            setWebsocketError('채팅방 연결에 실패했습니다. 다시 시도해주세요.');
-          }
-        }, 1000); // WebSocket 연결 후 1초 뒤에 전송
-      }
-      
       return () => {
         clearTimeout(connectionCheckTimer);
       };
@@ -135,7 +120,29 @@ const Interview: React.FC = () => {
         ws.removeEventListener('message', handleWebSocketMessage);
       }
     };
-  }, [roomId]); // roomId를 의존성 배열에 추가하여 roomId가 변경될 때마다 재연결
+  }, []); // 빈 의존성 배열로 컴포넌트 마운트 시 한 번만 실행
+
+  // roomId 변경 시 채팅방 참여 및 히스토리 로드
+  useEffect(() => {
+    if (roomId && websocketService.isConnected()) {
+      console.log('roomId 변경 - 채팅방 참여 및 히스토리 로드:', roomId);
+      
+      // 채팅 히스토리 로드
+      loadChatHistory(roomId);
+      
+      // 채팅방 참여
+      setTimeout(() => {
+        if (websocketService.isConnected()) {
+          websocketService.send({
+            type: 'join_room',
+            roomId: roomId
+          });
+        } else {
+          setWebsocketError('채팅방 연결에 실패했습니다. 다시 시도해주세요.');
+        }
+      }, 1000); // WebSocket 연결 후 1초 뒤에 전송
+    }
+  }, [roomId]); // roomId만 의존성으로 설정
 
   const loadChatHistory = async (roomId: string) => {
     setIsLoadingHistory(true);

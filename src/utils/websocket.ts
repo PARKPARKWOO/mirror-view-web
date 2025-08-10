@@ -8,6 +8,12 @@ class WebSocketService {
   private reconnectTimer: NodeJS.Timeout | null = null; // 재연결 타이머
 
   connect() {
+    // 이미 연결된 상태라면 연결하지 않음
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      console.log('WebSocket이 이미 연결된 상태입니다.');
+      return;
+    }
+
     // 이미 수동 연결 해제된 상태라면 연결하지 않음
     if (this.isManualDisconnect) {
       console.log('수동 연결 해제 상태 - WebSocket 연결 시도하지 않음');
