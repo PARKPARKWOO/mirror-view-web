@@ -5,9 +5,17 @@ class WebSocketService {
   private reconnectInterval = 3000; // 3초
   private onErrorCallback: ((error: string) => void) | null = null;
   private isManualDisconnect = false; // 수동 연결 해제 여부
+  private reconnectTimer: NodeJS.Timeout | null = null; // 재연결 타이머
 
   connect() {
+    // 이미 수동 연결 해제된 상태라면 연결하지 않음
+    if (this.isManualDisconnect) {
+      console.log('수동 연결 해제 상태 - WebSocket 연결 시도하지 않음');
+      return;
+    }
+
     try {
+      console.log('WebSocket 연결 시도...');
       this.ws = new WebSocket('wss://ws.platformholder.site/ws');
       
       this.ws.onopen = () => {
@@ -47,30 +55,54 @@ class WebSocketService {
 
     } catch (error) {
       console.error('WebSocket 연결 실패:', error);
-      this.handleReconnect();
+      if (!this.isManualDisconnect) {
+        this.handleReconnect();
+      }
     }
   }
 
   private handleReconnect() {
-    if (this.reconnectAttempts < this.maxReconnectAttempts) {
+    if (this.reconnectAttempts < this.maxReconnectAttempts && !this.isManualDisconnect) {
       this.reconnectAttempts++;
       console.log(`WebSocket 재연결 시도 ${this.reconnectAttempts}/${this.maxReconnectAttempts}`);
       
-      setTimeout(() => {
-        this.connect();
+      this.reconnectTimer = setTimeout(() => {
+        if (!this.isManualDisconnect) {
+          this.connect();
+        }
       }, this.reconnectInterval);
-    } else {
+    } else if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.error('WebSocket 최대 재연결 시도 횟수 초과');
       this.notifyError('서버와의 연결이 불안정합니다. 잠시 후 다시 시도해주세요.');
     }
   }
 
   disconnect() {
+    console.log('WebSocket 수동 연결 해제 시작');
+    this.isManualDisconnect = true; // 수동 연결 해제 플래그 설정
+    this.reconnectAttempts = 0; // 재연결 시도 횟수 리셋
+    
+    // 재연결 타이머가 있다면 취소
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    
     if (this.ws) {
-      this.isManualDisconnect = true; // 수동 연결 해제 플래그 설정
-      this.reconnectAttempts = 0; // 재연결 시도 횟수 리셋
       this.ws.close();
       this.ws = null;
+    }
+    console.log('WebSocket 연결 해제 완료');
+  }
+
+  // 연결 상태 리셋 (새로운 컴포넌트에서 연결을 위해)
+  resetConnectionState() {
+    console.log('WebSocket 연결 상태 리셋');
+    this.isManualDisconnect = false;
+    this.reconnectAttempts = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
   }
 

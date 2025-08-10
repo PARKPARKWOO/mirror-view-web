@@ -41,10 +41,23 @@ const Interview: React.FC = () => {
 
   // WebSocket 연결 및 메시지 처리
   useEffect(() => {
+    console.log('Interview 컴포넌트 마운트 - WebSocket 연결 시작');
+    
+    // WebSocket 연결 상태 리셋
+    websocketService.resetConnectionState();
+    
     // WebSocket 에러 콜백 설정
     websocketService.setErrorCallback((error: string) => {
       setWebsocketError(error);
     });
+
+    // 브라우저 뒤로가기/새로고침 시 WebSocket 연결 정리
+    const handleBeforeUnload = () => {
+      console.log('페이지 언로드 - WebSocket 연결 해제');
+      websocketService.disconnect();
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
     // WebSocket 연결
     try {
@@ -106,17 +119,23 @@ const Interview: React.FC = () => {
     return () => {
       console.log('Interview 컴포넌트 언마운트 - WebSocket 연결 해제');
       
+      // beforeunload 이벤트 리스너 제거
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      
       // 녹화 중지
       if (isRecording) {
         stopRecording();
       }
       
+      // WebSocket 연결 해제
       websocketService.disconnect();
+      
+      // 이벤트 리스너 제거
       if (ws) {
         ws.removeEventListener('message', handleWebSocketMessage);
       }
     };
-  }, []);
+  }, [roomId]); // roomId를 의존성 배열에 추가하여 roomId가 변경될 때마다 재연결
 
   const loadChatHistory = async (roomId: string) => {
     setIsLoadingHistory(true);
