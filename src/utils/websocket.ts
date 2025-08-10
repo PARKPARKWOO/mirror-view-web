@@ -4,6 +4,7 @@ class WebSocketService {
   private maxReconnectAttempts = 5;
   private reconnectInterval = 3000; // 3초
   private onErrorCallback: ((error: string) => void) | null = null;
+  private isManualDisconnect = false; // 수동 연결 해제 여부
 
   connect() {
     try {
@@ -12,6 +13,7 @@ class WebSocketService {
       this.ws.onopen = () => {
         console.log('WebSocket 연결 성공');
         this.reconnectAttempts = 0;
+        this.isManualDisconnect = false; // 연결 성공 시 플래그 리셋
       };
 
       this.ws.onmessage = (event) => {
@@ -26,10 +28,16 @@ class WebSocketService {
 
       this.ws.onclose = (event) => {
         console.log('WebSocket 연결 종료:', event.code, event.reason);
-        if (event.code !== 1000) { // 정상 종료가 아닌 경우
-          this.notifyError(`WebSocket 연결이 종료되었습니다. (코드: ${event.code})`);
+        
+        // 수동 연결 해제가 아닌 경우에만 재연결 시도
+        if (!this.isManualDisconnect) {
+          if (event.code !== 1000) { // 정상 종료가 아닌 경우
+            this.notifyError(`WebSocket 연결이 종료되었습니다. (코드: ${event.code})`);
+          }
+          this.handleReconnect();
+        } else {
+          console.log('수동 연결 해제로 인한 종료 - 재연결 시도하지 않음');
         }
-        this.handleReconnect();
       };
 
       this.ws.onerror = (error) => {
@@ -59,6 +67,8 @@ class WebSocketService {
 
   disconnect() {
     if (this.ws) {
+      this.isManualDisconnect = true; // 수동 연결 해제 플래그 설정
+      this.reconnectAttempts = 0; // 재연결 시도 횟수 리셋
       this.ws.close();
       this.ws = null;
     }
@@ -74,6 +84,10 @@ class WebSocketService {
 
   isConnected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  isManualDisconnected(): boolean {
+    return this.isManualDisconnect;
   }
 
   setErrorCallback(callback: (error: string) => void) {

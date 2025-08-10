@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { websocketService } from '../utils/websocket';
 import { getChatHistory, type ChatMessage } from '../services/chatService';
+import axiosInstance from '../axiosInstance';
 
 const WHISPER_SAMPLING_RATE = 16_000;
 const MAX_AUDIO_LENGTH = 30; // seconds
@@ -34,6 +35,9 @@ const Interview: React.FC = () => {
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [websocketError, setWebsocketError] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingStartTime, setRecordingStartTime] = useState<Date | null>(null);
+  const [videoChunks, setVideoChunks] = useState<Blob[]>([]);
 
   // WebSocket 연결 및 메시지 처리
   useEffect(() => {
@@ -100,6 +104,13 @@ const Interview: React.FC = () => {
 
     // 컴포넌트 언마운트 시 WebSocket 연결 해제 및 이벤트 리스너 제거
     return () => {
+      console.log('Interview 컴포넌트 언마운트 - WebSocket 연결 해제');
+      
+      // 녹화 중지
+      if (isRecording) {
+        stopRecording();
+      }
+      
       websocketService.disconnect();
       if (ws) {
         ws.removeEventListener('message', handleWebSocketMessage);
@@ -162,6 +173,12 @@ const Interview: React.FC = () => {
                 messageType: "TEXT"
               });
             }
+            
+            // 음성 인식용 오디오는 별도 업로드하지 않음 (비디오에 포함됨)
+            // if (chunks.length > 0) {
+            //   const audioBlob = new Blob(chunks, { type: 'audio/wav' });
+            //   uploadRecording(audioBlob, 'audio');
+            // }
             
             return prev;
           });
@@ -397,6 +414,7 @@ const Interview: React.FC = () => {
   };
 
   const handleConfirmExit = () => {
+    console.log('사용자가 나가기 확인 - WebSocket 연결 해제');
     websocketService.disconnect();
     navigate('/');
   };
@@ -404,6 +422,124 @@ const Interview: React.FC = () => {
   const handleCancelExit = () => {
     setShowExitDialog(false);
   };
+
+  const startRecording = () => {
+    if (stream && !isRecording) {
+      setIsRecording(true);
+      setRecordingStartTime(new Date());
+      setVideoChunks([]);
+      
+      // 비디오 녹화 시작 (오디오 포함)
+      const supportedTypes = [
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp9,opus',
+        'video/webm',
+        'video/mp4'
+      ];
+      
+      let selectedType = 'video/webm';
+      for (const type of supportedTypes) {
+        if (MediaRecorder.isTypeSupported(type)) {
+          selectedType = type;
+          break;
+        }
+      }
+      
+      const videoRecorder = new MediaRecorder(stream, {
+        mimeType: selectedType
+      });
+      
+      console.log('녹화 시작 - 스트림 트랙:', stream.getTracks().map(track => track.kind));
+      console.log('선택된 MIME 타입:', selectedType);
+      
+      videoRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          setVideoChunks(prev => [...prev, event.data]);
+        }
+      };
+      
+      videoRecorder.onstop = () => {
+        console.log('비디오 녹화 완료');
+        console.log('녹화된 청크 수:', videoChunks.length);
+      };
+      
+      videoRecorder.start();
+      
+      // 전역 변수로 저장하여 나중에 중지할 수 있도록 함
+      (window as any).videoRecorder = videoRecorder;
+    }
+  };
+
+  const stopRecording = async () => {
+    if (isRecording && (window as any).videoRecorder) {
+      const videoRecorder = (window as any).videoRecorder;
+      videoRecorder.stop();
+      setIsRecording(false);
+      
+      // 녹화된 비디오 데이터 처리
+      setTimeout(async () => {
+        if (videoChunks.length > 0) {
+          const videoBlob = new Blob(videoChunks, { type: 'video/webm' });
+          console.log('비디오 블롭 크기:', videoBlob.size, 'bytes');
+          console.log('비디오 블롭 타입:', videoBlob.type);
+          await uploadRecording(videoBlob, 'video');
+        } else {
+          console.log('녹화된 비디오 청크가 없습니다.');
+        }
+      }, 1000); // 녹화 중지 후 1초 대기
+    }
+  };
+
+  const uploadRecording = async (blob: Blob, type: 'video') => {
+    try {
+      const formData = new FormData();
+      
+      // 파일 확장자 결정
+      let extension = 'webm';
+      if (blob.type.includes('mp4')) {
+        extension = 'mp4';
+      }
+      
+      formData.append('file', blob, `video_recording_${Date.now()}.${extension}`);
+      formData.append('roomId', roomId || '');
+      formData.append('type', 'video');
+      
+      const response = await axiosInstance.post('/api/v1/chat/recording', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+      
+      if (response.data.success) {
+        console.log('비디오 녹화 업로드 성공');
+      }
+    } catch (error) {
+      console.error('비디오 녹화 업로드 실패:', error);
+    }
+  };
+
+  const formatRecordingTime = () => {
+    if (!recordingStartTime) return '00:00';
+    const now = new Date();
+    const diff = Math.floor((now.getTime() - recordingStartTime.getTime()) / 1000);
+    const minutes = Math.floor(diff / 60);
+    const seconds = diff % 60;
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  };
+
+  // 녹화 시간 실시간 업데이트
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isRecording) {
+      interval = setInterval(() => {
+        // 강제로 리렌더링하여 시간 업데이트
+        setRecordingStartTime(prev => prev);
+      }, 1000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isRecording]);
 
   if (deviceError) {
     return (
@@ -461,6 +597,45 @@ const Interview: React.FC = () => {
         <div className="flex justify-between items-center mb-4">
           <h1 className="text-2xl font-bold">AI 면접</h1>
           <div className="flex gap-4">
+            {/* 녹화 버튼 */}
+            <button
+              onClick={isRecording ? stopRecording : startRecording}
+              className={`p-2 rounded-full transition-colors ${
+                isRecording ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'
+              }`}
+              title={isRecording ? '녹화 중지' : '녹화 시작'}
+            >
+              <div className="flex items-center space-x-2">
+                <svg 
+                  xmlns="http://www.w3.org/2000/svg" 
+                  className="h-5 w-5 text-white" 
+                  fill="none" 
+                  viewBox="0 0 24 24" 
+                  stroke="currentColor"
+                >
+                  {isRecording ? (
+                    <path 
+                      strokeLinecap="round" 
+                      strokeLinejoin="round" 
+                      strokeWidth={2} 
+                      d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" 
+                    />
+                  ) : (
+                    <path 
+                      strokeLinecap="round" 
+                      strokeLinejoin="round" 
+                      strokeWidth={2} 
+                      d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" 
+                    />
+                  )}
+                </svg>
+                {isRecording && (
+                  <span className="text-white text-sm font-medium">
+                    {formatRecordingTime()}
+                  </span>
+                )}
+              </div>
+            </button>
             {hasCamera && (
               <button
                 onClick={toggleCamera}

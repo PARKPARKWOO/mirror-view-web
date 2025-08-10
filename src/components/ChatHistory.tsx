@@ -45,6 +45,16 @@ const ChatHistory: React.FC = () => {
     }
   };
 
+  // 메시지가 로드되면 스크롤을 맨 아래로 이동
+  useEffect(() => {
+    if (messages.length > 0) {
+      const chatContainer = document.getElementById('chat-messages');
+      if (chatContainer) {
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+      }
+    }
+  }, [messages]);
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -98,7 +108,7 @@ const ChatHistory: React.FC = () => {
         {/* 채팅 기록 */}
         <div className="bg-white rounded-lg shadow-md">
           {messages.length > 0 ? (
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-4 max-h-[600px] overflow-y-auto scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-gray-100" id="chat-messages">
               {messages.map((message, index) => (
                 <div key={index} className={`flex ${message.messageType === 'USER' ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[70%] ${message.messageType === 'USER' ? 'order-2' : 'order-1'}`}>
