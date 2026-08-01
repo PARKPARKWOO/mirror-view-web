@@ -1,0 +1,26 @@
+@import '@fontsource/noto-sans-kr/400.css';
+@import '@fontsource/noto-sans-kr/700.css';
+
+.cbt-shell {
+  min-height: 100vh;
+  color: #1f2937;
+  background: #f8fafc;
+  font-family: 'Noto Sans KR', sans-serif;
+}
+
+.cbt-header {
+  padding: 1rem 1.5rem;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.cbt-brand {
+  color: inherit;
+  font-weight: 700;
+}
+
+.cbt-page {
+  max-width: 72rem;
+  padding: 3rem 1.5rem;
+  margin: 0 auto;
+}

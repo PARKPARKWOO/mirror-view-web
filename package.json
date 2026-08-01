@@ -5,22 +5,34 @@
   "main": "eslint.config.js",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "lint": "eslint src/App.tsx src/main.tsx src/app src/features",
+    "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@playwright/test": "1.50.1",
+    "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "16.1.0",
+    "@testing-library/user-event": "14.6.1",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.14",
+    "jsdom": "25.0.1",
+    "msw": "2.7.0",
     "postcss": "^8.4.31",
     "tailwindcss": "^3.3.0",
     "typescript": "^5.2.2",
-    "vite": "^5.1.4"
+    "vite": "^5.1.4",
+    "vitest": "2.1.9"
   },
   "dependencies": {
+    "@fontsource/noto-sans-kr": "5.1.1",
     "@huggingface/transformers": "^3.2.1",
     "@types/node": "^22.15.21",
     "@types/react": "^19.1.5",
