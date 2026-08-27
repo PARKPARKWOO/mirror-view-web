@@ -1,13 +1,14 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { renderAppAt } from '../test/render';
+import { renderAppAt, waitForRouterIdle } from '../test/render';
 
 describe('CBT entry router', () => {
   it('redirects the root to the public CBT catalog', async () => {
     const { router } = renderAppAt('/');
+    await waitForRouterIdle(router);
 
-    expect(await screen.findByRole('heading', { name: '시험 찾기' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '시험 찾기' })).toBeVisible();
     expect(router.state.location.pathname).toBe('/cbt');
   });
 
