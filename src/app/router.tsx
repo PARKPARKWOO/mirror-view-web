@@ -1,11 +1,21 @@
 import { Navigate, type RouteObject } from 'react-router-dom';
 
 import { NotFoundPage } from './NotFoundPage';
+import { LoginCallbackPage } from './session/LoginCallbackPage';
+import { LoginPage } from './session/LoginPage';
 
 export const appRoutes: RouteObject[] = [
   {
     path: '/',
     element: <Navigate to="/cbt" replace />,
+  },
+  {
+    path: '/login',
+    element: <LoginPage />,
+  },
+  {
+    path: '/login/callback',
+    element: <LoginCallbackPage />,
   },
   {
     path: '/cbt',
