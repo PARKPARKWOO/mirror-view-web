@@ -13,8 +13,6 @@ import {
   guestAttemptCreateContract,
   guestPrintableCreateContract,
   practiceCheckContract,
-  printableAnswerKeyContract,
-  printableExplanationsContract,
   printableQuestionsOnlyContract,
   savedAnswerContract,
   wrongAnswerContract,
@@ -22,6 +20,18 @@ import {
 } from '../fixtures/cbtFixtures';
 
 const API_BASE_URL = 'http://localhost:10000';
+
+const invalidPrintableGet = () =>
+  HttpResponse.json(
+    {
+      success: false,
+      code: 'CBT_VALIDATION_SCHEMA_INVALID',
+      message: '검증 JSON 계약이 올바르지 않습니다.',
+    },
+    { status: 400 },
+  );
+
+const hasQuery = (request: Request) => new URL(request.url).search !== '';
 
 export const cbtHandlers = [
   http.get(`${API_BASE_URL}/api/v1/cbt/exams`, () => HttpResponse.json(catalogExamsContract)),
@@ -71,15 +81,18 @@ export const cbtHandlers = [
   http.post(`${API_BASE_URL}/api/v1/cbt/printable-sets`, () =>
     HttpResponse.json(guestPrintableCreateContract),
   ),
-  http.get(`${API_BASE_URL}/api/v1/cbt/printable-sets/:printableSetId`, () =>
-    HttpResponse.json(printableQuestionsOnlyContract),
+  http.get(
+    `${API_BASE_URL}/api/v1/cbt/printable-sets/:printableSetId`,
+    ({ request }) => {
+      if (hasQuery(request)) return invalidPrintableGet();
+      return HttpResponse.json({
+        data: printableQuestionsOnlyContract.data.set,
+        success: printableQuestionsOnlyContract.success,
+      });
+    },
   ),
   http.get(`${API_BASE_URL}/api/v1/cbt/printable-sets/:printableSetId/preview`, ({ request }) => {
-    const answerMode = new URL(request.url).searchParams.get('answerMode');
-    if (answerMode === 'SEPARATE_ANSWER_KEY') return HttpResponse.json(printableAnswerKeyContract);
-    if (answerMode === 'ANSWER_AND_EXPLANATION') {
-      return HttpResponse.json(printableExplanationsContract);
-    }
+    if (hasQuery(request)) return invalidPrintableGet();
     return HttpResponse.json(printableQuestionsOnlyContract);
   }),
 ];
