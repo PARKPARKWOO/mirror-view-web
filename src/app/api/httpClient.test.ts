@@ -2,11 +2,13 @@ import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { platformAuthContract } from '../config/platformAuthContract';
 import { ApiError } from './apiError';
 import { clearIdempotencyKey, getOrCreateIdempotencyKey } from './idempotency';
 import { httpRequest, setRequiredUnauthorizedHandler } from './httpClient';
 
 const API_BASE_URL = 'http://localhost:10000';
+const AUTH_BASE_URL = 'http://localhost:8081';
 const server = setupServer();
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -134,6 +136,27 @@ describe('httpRequest', () => {
     ).rejects.toMatchObject({ status: 0, code: 'REQUEST_URL_INVALID' });
 
     expect(escapedRequests).toBe(0);
+  });
+
+  it('rejects the exact Auth revoke URL before the Auth origin can be contacted', async () => {
+    let authRequests = 0;
+
+    server.use(
+      http.post(`${AUTH_BASE_URL}${platformAuthContract.logoutPath}`, () => {
+        authRequests += 1;
+        return HttpResponse.json({ success: true, data: null });
+      }),
+    );
+
+    await expect(
+      httpRequest({
+        method: 'POST',
+        url: `${AUTH_BASE_URL}${platformAuthContract.logoutPath}`,
+        authMode: 'REQUIRED',
+      }),
+    ).rejects.toMatchObject({ status: 0, code: 'REQUEST_URL_INVALID' });
+
+    expect(authRequests).toBe(0);
   });
 
   it.each(['NONE', 'OPTIONAL'] as const)(

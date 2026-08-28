@@ -4,7 +4,9 @@ import { StrictMode, useState } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/apiError';
 import { httpRequest } from '../api/httpClient';
+import { platformAuthContract } from '../config/platformAuthContract';
 import { appRoutes } from '../router';
 import { AuthSessionProvider, useAuthSession } from './AuthSession';
 import { LoginPage } from './LoginPage';
@@ -59,11 +61,30 @@ function ProtectedRequestButton({ authMode }: { authMode: 'OPTIONAL' | 'REQUIRED
 
 function LogoutButton() {
   const { logout } = useAuthSession();
+  const [result, setResult] = useState('로그아웃 전');
 
   return (
-    <button type="button" onClick={() => void logout().catch(() => undefined)}>
-      로그아웃
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setResult('로그아웃 중');
+          void logout().then(
+            () => setResult('로그아웃 성공'),
+            (error: unknown) => {
+              setResult(
+                error instanceof ApiError
+                  ? `로그아웃 실패:${error.status}:${error.code}`
+                  : '로그아웃 실패:unknown',
+              );
+            },
+          );
+        }}
+      >
+        로그아웃
+      </button>
+      <span data-testid="logout-result">{result}</span>
+    </>
   );
 }
 
@@ -304,16 +325,24 @@ describe('AuthSessionProvider', () => {
     expect(screen.getByTestId('session-status')).toHaveTextContent('authenticated');
   });
 
-  it('revokes through the Auth origin with credentials and CSRF, then becomes anonymous', async () => {
+  it('revokes through the exact Gateway contract path with cookie CSRF and no capability headers', async () => {
     document.cookie = 'XSRF-TOKEN=logout-csrf; Path=/';
+    document.cookie = 'legacy-xsrf=must-not-be-used; Path=/';
     let capturedRequest: Request | undefined;
+    let gatewayRequests = 0;
+    let authRequests = 0;
 
     server.use(
       http.get(`${API_BASE_URL}/api/v1/users/me`, () =>
         HttpResponse.json({ success: true, data: { id: 'user-1', nickname: '민수' } }),
       ),
-      http.post(`${AUTH_BASE_URL}/api/v1/auth/token/revoke`, ({ request }) => {
+      http.post(`${API_BASE_URL}${platformAuthContract.logoutPath}`, ({ request }) => {
+        gatewayRequests += 1;
         capturedRequest = request;
+        return HttpResponse.json({ success: true, data: null });
+      }),
+      http.post(`${AUTH_BASE_URL}${platformAuthContract.logoutPath}`, () => {
+        authRequests += 1;
         return HttpResponse.json({ success: true, data: null });
       }),
     );
@@ -328,10 +357,58 @@ describe('AuthSessionProvider', () => {
     await waitFor(() => expect(screen.getByTestId('session-status')).toHaveTextContent('authenticated'));
     fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
 
-    await waitFor(() => expect(screen.getByTestId('session-status')).toHaveTextContent('anonymous'));
+    await waitFor(() => expect(screen.getByTestId('logout-result')).toHaveTextContent('로그아웃 성공'));
+    expect(screen.getByTestId('session-status')).toHaveTextContent('anonymous');
+    expect(gatewayRequests).toBe(1);
+    expect(authRequests).toBe(0);
+    expect(new URL(capturedRequest?.url ?? '').pathname).toBe(platformAuthContract.logoutPath);
     expect(capturedRequest?.credentials).toBe('include');
-    expect(capturedRequest?.headers.get('X-XSRF-TOKEN')).toBe('logout-csrf');
+    expect(capturedRequest?.headers.get(platformAuthContract.csrfHeaderName)).toBe('logout-csrf');
     expect(capturedRequest?.headers.get('Authorization')).toBeNull();
+    expect(capturedRequest?.headers.get('X-CBT-Attempt-Token')).toBeNull();
+    expect(capturedRequest?.headers.get('X-CBT-Printable-Token')).toBeNull();
+    expect(capturedRequest?.headers.get('Idempotency-Key')).toBeNull();
+  });
+
+  it('keeps the UI anonymous but rejects logout when the Gateway revoke fails', async () => {
+    let gatewayRequests = 0;
+    let authRequests = 0;
+
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/users/me`, () =>
+        HttpResponse.json({ success: true, data: { id: 'user-1', nickname: '민수' } }),
+      ),
+      http.post(`${API_BASE_URL}${platformAuthContract.logoutPath}`, () => {
+        gatewayRequests += 1;
+        return HttpResponse.json(
+          { success: false, code: 'AUTH_REVOKE_FAILED', message: '세션 해제에 실패했습니다.' },
+          { status: 503 },
+        );
+      }),
+      http.post(`${AUTH_BASE_URL}${platformAuthContract.logoutPath}`, () => {
+        authRequests += 1;
+        return HttpResponse.json({ success: true, data: null });
+      }),
+    );
+
+    render(
+      <AuthSessionProvider>
+        <SessionProbe />
+        <LogoutButton />
+      </AuthSessionProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('session-status')).toHaveTextContent('authenticated'));
+    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('logout-result')).toHaveTextContent(
+        '로그아웃 실패:503:AUTH_REVOKE_FAILED',
+      ),
+    );
+    expect(screen.getByTestId('session-status')).toHaveTextContent('anonymous');
+    expect(gatewayRequests).toBe(1);
+    expect(authRequests).toBe(0);
   });
 
   it('does not let a pending manual refresh restore a session after logout', async () => {
@@ -360,7 +437,7 @@ describe('AuthSessionProvider', () => {
         await meGate;
         return HttpResponse.json({ success: true, data: { id: 'stale-user', nickname: '과거' } });
       }),
-      http.post(`${AUTH_BASE_URL}/api/v1/auth/token/revoke`, () =>
+      http.post(`${API_BASE_URL}${platformAuthContract.logoutPath}`, () =>
         HttpResponse.json({ success: true, data: null }),
       ),
     );

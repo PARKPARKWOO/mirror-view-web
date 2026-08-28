@@ -47,7 +47,7 @@ export async function getCurrentSession(): Promise<SessionUser> {
 export async function revokeCurrentSession(): Promise<void> {
   await httpRequest<null>({
     method: 'POST',
-    url: joinBaseUrl(env.authBaseUrl, platformAuthContract.logoutPath),
+    url: platformAuthContract.logoutPath,
     authMode: 'REQUIRED',
   });
 }

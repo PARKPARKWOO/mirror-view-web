@@ -34,34 +34,13 @@ const client = axios.create({
 
 let requiredUnauthorizedHandler: UnauthorizedHandler | null = null;
 
-const authRevokeUrl = new URL(
-  platformAuthContract.logoutPath,
-  `${env.authBaseUrl}/`,
-).toString();
 const invalidTargetPattern = /[\\\u0000-\u001f\u007f]/;
 
 export function setRequiredUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   requiredUnauthorizedHandler = handler;
 }
 
-function isExactAuthRevokeRequest(config: HttpRequestConfig): boolean {
-  return (
-    config.url === authRevokeUrl &&
-    config.method === 'POST' &&
-    config.authMode === 'REQUIRED' &&
-    config.data === undefined &&
-    config.params === undefined &&
-    config.attemptToken === undefined &&
-    config.printableToken === undefined &&
-    config.idempotencyKey === undefined
-  );
-}
-
 function assertAllowedRequestTarget(config: HttpRequestConfig): void {
-  if (isExactAuthRevokeRequest(config)) {
-    return;
-  }
-
   if (
     !config.url.startsWith('/') ||
     config.url.startsWith('//') ||
