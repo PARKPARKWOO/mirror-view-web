@@ -164,7 +164,7 @@ export function projectWebRequestHeaders(
   operationName: WebOperationName,
   values: Readonly<Partial<Record<WebRequestHeaderName, string>>>,
 ): Readonly<Partial<Record<WebRequestHeaderName, string>>> {
-  const operation = webOperationHeaders[operationName];
+  const operation: WebOperationHeaders = webOperationHeaders[operationName];
   const acceptedNames = [
     ...operation.required,
     ...operation.optional,
