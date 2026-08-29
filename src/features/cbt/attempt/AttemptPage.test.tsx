@@ -141,6 +141,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -478,9 +479,85 @@ describe('manual and deadline submission', () => {
     expect(document.body.textContent).not.toContain('SUBMIT_DEBUG');
     expect(document.body.textContent).not.toContain('correctChoiceId');
     expect(window.sessionStorage.getItem(IDEMPOTENCY_STORAGE_KEY)).toBe(storageBefore);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '제출 다시 시도' }));
     await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+  });
+
+  it('makes the first submit-failure commit non-modal and immediately retryable', async () => {
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
+    const retriedSubmit = createDeferred<AttemptResult>();
+    vi.mocked(cbtApi.submitAttempt)
+      .mockRejectedValueOnce(new ApiError(503, 'SUBMIT_FAILED', 'first failure'))
+      .mockReturnValueOnce(retriedSubmit.promise);
+
+    const firstRetryCommit = createDeferred<{
+      dialogAbsent: boolean;
+      retryEnabled: boolean;
+    }>();
+    const observer = new MutationObserver(() => {
+      const retryButton = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent === '제출 다시 시도',
+      );
+      if (!(retryButton instanceof HTMLButtonElement)) return;
+
+      observer.disconnect();
+      const observation = {
+        dialogAbsent: document.querySelector('[role="dialog"]') === null,
+        retryEnabled: !retryButton.disabled,
+      };
+      retryButton.click();
+      firstRetryCommit.resolve(observation);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    const { router } = renderAttempt();
+    await waitForExamPlayer();
+    openSubmitDialog();
+    confirmSubmit();
+
+    expect(await firstRetryCommit.promise).toEqual({
+      dialogAbsent: true,
+      retryEnabled: true,
+    });
+    await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(2));
+    expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(2);
+    await act(async () => retriedSubmit.resolve(resultFixture()));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+  });
+
+  it('keeps immediate submit retries single-flight while the replacement request is pending', async () => {
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
+    const retriedSubmit = createDeferred<AttemptResult>();
+    vi.mocked(cbtApi.submitAttempt)
+      .mockRejectedValueOnce(new ApiError(503, 'SUBMIT_FAILED', 'first failure'))
+      .mockReturnValueOnce(retriedSubmit.promise);
+
+    const retryActivated = createDeferred<void>();
+    const observer = new MutationObserver(() => {
+      const retryButton = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent === '제출 다시 시도',
+      );
+      if (!(retryButton instanceof HTMLButtonElement)) return;
+
+      observer.disconnect();
+      retryButton.click();
+      retryButton.click();
+      retryActivated.resolve();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    const { router } = renderAttempt();
+    await waitForExamPlayer();
+    openSubmitDialog();
+    confirmSubmit();
+
+    await retryActivated.promise;
+    await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(2));
+    expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(2);
+    await act(async () => retriedSubmit.resolve(resultFixture()));
     await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
   });
 
@@ -499,6 +576,109 @@ describe('manual and deadline submission', () => {
     fireEvent.click(screen.getByRole('button', { name: '응시 제출 중' }));
     fireEvent(document, new Event('visibilitychange'));
     expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers once when a deadline flush finds the backend already submitted in-flight and queued saves', async () => {
+    const NativeDate = Date;
+    let currentTime = NativeDate.parse('2026-08-11T01:59:00Z');
+    class MutableDate extends NativeDate {
+      constructor(value?: string | number) {
+        super(value ?? currentTime);
+      }
+
+      static override now(): number {
+        return currentTime;
+      }
+    }
+    vi.stubGlobal('Date', MutableDate as DateConstructor);
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(
+      attemptFixture('EXAM', { deadlineAt: '2026-08-11T02:00:00Z' }),
+    );
+    const save = createDeferred<SavedAnswer>();
+    vi.mocked(cbtApi.saveAnswer).mockReturnValue(save.promise);
+    const getResult = vi.spyOn(cbtApi, 'getResult').mockResolvedValue(resultFixture());
+
+    const { router } = renderAttempt();
+    let resultNavigationCount = 0;
+    const unsubscribe = router.subscribe((state) => {
+      if (state.location.pathname === '/cbt/attempts/41/result') {
+        resultNavigationCount += 1;
+      }
+    });
+    await waitForExamPlayer();
+
+    fireEvent.click(screen.getByRole('radio', { name: '2. Beta' }));
+    fireEvent.click(screen.getByRole('radio', { name: '1. Alpha' }));
+    expect(cbtApi.saveAnswer).toHaveBeenCalledTimes(1);
+
+    currentTime = NativeDate.parse('2026-08-11T02:00:01Z');
+    fireEvent(document, new Event('visibilitychange'));
+    await act(async () => {
+      save.reject(
+        new ApiError(
+          409,
+          'CBT_ATTEMPT_STATE_INVALID',
+          'the deadline already submitted this attempt',
+        ),
+      );
+    });
+
+    await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(cbtApi.saveAnswer).toHaveBeenCalledTimes(1);
+    expect(getResult).not.toHaveBeenCalled();
+    expect(resultNavigationCount).toBe(1);
+    unsubscribe();
+  });
+
+  it('recovers the stored result when a manual submit observes a terminal state', async () => {
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
+    vi.mocked(cbtApi.submitAttempt).mockRejectedValue(
+      new ApiError(409, 'CBT_ATTEMPT_STATE_INVALID', 'already terminal'),
+    );
+    vi.spyOn(cbtApi, 'getResult').mockResolvedValue(resultFixture());
+
+    const { router } = renderAttempt();
+    let resultNavigationCount = 0;
+    const unsubscribe = router.subscribe((state) => {
+      if (state.location.pathname === '/cbt/attempts/41/result') {
+        resultNavigationCount += 1;
+      }
+    });
+    await waitForExamPlayer();
+
+    openSubmitDialog();
+    confirmSubmit();
+
+    await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(cbtApi.getResult).toHaveBeenCalledTimes(1));
+    expect(cbtApi.getResult).toHaveBeenCalledWith(41, undefined);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(resultNavigationCount).toBe(1);
+    unsubscribe();
+  });
+
+  it('keeps the latest pre-deadline draft retryable after a transient save failure', async () => {
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
+    const save = createDeferred<SavedAnswer>();
+    vi.mocked(cbtApi.saveAnswer).mockReturnValue(save.promise);
+
+    renderAttempt();
+    await waitForExamPlayer();
+    fireEvent.click(screen.getByRole('radio', { name: '2. Beta' }));
+    fireEvent.click(screen.getByRole('radio', { name: '1. Alpha' }));
+    openSubmitDialog();
+    confirmSubmit();
+
+    await act(async () => {
+      save.reject(new ApiError(0, 'NETWORK_ERROR', 'offline'));
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent('저장 재시도 필요');
+    expect(screen.getByRole('heading', { name: '제출 재시도 필요' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: '1. Alpha' })).toBeChecked();
+    expect(cbtApi.saveAnswer).toHaveBeenCalledTimes(1);
+    expect(cbtApi.submitAttempt).not.toHaveBeenCalled();
   });
 });
 

@@ -25,14 +25,20 @@ export interface AttemptController {
 
 interface SaveLane {
   latestChoiceId: number | null;
-  inFlight: Promise<boolean> | null;
+  inFlight: Promise<SaveLaneOutcome> | null;
 }
+
+type SaveLaneOutcome = 'ready' | 'retry-needed' | 'attempt-terminal' | 'stopped';
 
 function isAttemptExpired(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     (error.status === 410 || error.code === 'CBT_ATTEMPT_EXPIRED')
   );
+}
+
+function isAttemptStateInvalid(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'CBT_ATTEMPT_STATE_INVALID';
 }
 
 function clearExpiredAttemptMetadata(attemptId: number): void {
@@ -142,7 +148,7 @@ export function useAttemptController(attemptId: number): AttemptController {
   }, []);
 
   const startSaveLane = useCallback(
-    (qid: number): Promise<boolean> => {
+    (qid: number): Promise<SaveLaneOutcome> => {
       const lane = laneFor(qid);
       if (lane.inFlight !== null) return lane.inFlight;
 
@@ -163,14 +169,14 @@ export function useAttemptController(attemptId: number): AttemptController {
               tokenRef.current,
             );
 
-            if (!mountedRef.current || terminalRef.current) return false;
+            if (!mountedRef.current || terminalRef.current) return 'stopped';
             if (
               saved.attemptQuestionId !== qid ||
               saved.selectedChoiceId !== choiceId
             ) {
               applyAction({ type: 'SAVE_FAILED', qid });
               lane.latestChoiceId = null;
-              return false;
+              return 'retry-needed';
             }
 
             if (lane.latestChoiceId === choiceId) {
@@ -178,15 +184,15 @@ export function useAttemptController(attemptId: number): AttemptController {
             }
             applyAction({ type: 'SAVE_SUCCEEDED', qid, choiceId });
           } catch (error) {
-            if (!mountedRef.current || terminalRef.current) return false;
-            if (handleExpired(error)) return false;
+            if (!mountedRef.current || terminalRef.current) return 'stopped';
+            if (handleExpired(error)) return 'stopped';
             lane.latestChoiceId = null;
             applyAction({ type: 'SAVE_FAILED', qid });
-            return false;
+            return isAttemptStateInvalid(error) ? 'attempt-terminal' : 'retry-needed';
           }
         }
 
-        return !terminalRef.current;
+        return mountedRef.current && !terminalRef.current ? 'ready' : 'stopped';
       })();
 
       lane.inFlight = task;
@@ -199,33 +205,34 @@ export function useAttemptController(attemptId: number): AttemptController {
   );
 
   const flushLane = useCallback(
-    async (qid: number): Promise<boolean> => {
+    async (qid: number): Promise<SaveLaneOutcome> => {
       let retried = false;
 
       while (mountedRef.current && !terminalRef.current) {
         const question = stateRef.current?.questions[qid];
-        if (question === undefined) return false;
+        if (question === undefined) return 'stopped';
         if (question.saveStatus === 'idle' || question.saveStatus === 'saved') {
-          return true;
+          return 'ready';
         }
 
         const lane = laneFor(qid);
         if (question.saveStatus === 'retry-needed') {
-          if (retried || question.draftChoiceId === null) return false;
+          if (retried || question.draftChoiceId === null) return 'retry-needed';
           retried = true;
           applyAction({ type: 'RETRY_SAVE', qid });
           lane.latestChoiceId = question.draftChoiceId;
         } else if (lane.inFlight === null && lane.latestChoiceId === null) {
           const pendingChoice = question.queuedChoiceId ?? question.draftChoiceId;
-          if (pendingChoice === null) return true;
+          if (pendingChoice === null) return 'ready';
           lane.latestChoiceId = pendingChoice;
         }
 
         const save = startSaveLane(qid);
-        if (!(await save)) return false;
+        const outcome = await save;
+        if (outcome !== 'ready') return outcome;
       }
 
-      return false;
+      return 'stopped';
     },
     [applyAction, laneFor, startSaveLane],
   );
@@ -288,7 +295,7 @@ export function useAttemptController(attemptId: number): AttemptController {
 
       void (async () => {
         try {
-          if (!(await flushLane(qid))) {
+          if ((await flushLane(qid)) !== 'ready') {
             if (mountedRef.current && !terminalRef.current) setCheckError(qid, true);
             return;
           }
@@ -331,13 +338,14 @@ export function useAttemptController(attemptId: number): AttemptController {
     [applyAction],
   );
 
-  const flushAllLanes = useCallback(async (): Promise<boolean> => {
+  const flushAllLanes = useCallback(async (): Promise<SaveLaneOutcome> => {
     const current = stateRef.current;
-    if (current === null) return false;
+    if (current === null) return 'stopped';
     const results = await Promise.all(
       Object.keys(current.questions).map((qid) => flushLane(Number(qid))),
     );
-    return results.every(Boolean);
+    if (results.includes('attempt-terminal')) return 'attempt-terminal';
+    return results.every((result) => result === 'ready') ? 'ready' : 'retry-needed';
   }, [flushLane]);
 
   const submitAttempt = useCallback((): Promise<void> => {
@@ -357,10 +365,25 @@ export function useAttemptController(attemptId: number): AttemptController {
 
     const task = (async () => {
       try {
-        if (!(await flushAllLanes())) throw safeSubmitError;
+        const flushOutcome = await flushAllLanes();
+        if (flushOutcome === 'retry-needed' || flushOutcome === 'stopped') {
+          throw safeSubmitError;
+        }
         if (!mountedRef.current || terminalRef.current) return;
 
-        const result = await cbtApi.submitAttempt(attemptId, tokenRef.current);
+        let result;
+        try {
+          result = await cbtApi.submitAttempt(attemptId, tokenRef.current);
+        } catch (error) {
+          if (
+            !isAttemptStateInvalid(error) ||
+            !mountedRef.current ||
+            terminalRef.current
+          ) {
+            throw error;
+          }
+          result = await cbtApi.getResult(attemptId, tokenRef.current);
+        }
         if (!mountedRef.current || terminalRef.current) return;
         if (result.attemptId !== attemptId) throw safeSubmitError;
 
@@ -371,6 +394,7 @@ export function useAttemptController(attemptId: number): AttemptController {
       } catch (error) {
         if (!mountedRef.current || terminalRef.current) return;
         if (handleExpired(error)) return;
+        submitPromiseRef.current = null;
         submitLatchedRef.current = false;
         applyAction({ type: 'SUBMIT_FAILED', error: safeSubmitError });
       }

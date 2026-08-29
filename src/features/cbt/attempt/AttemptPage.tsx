@@ -163,7 +163,7 @@ function AttemptPlayer({ attemptId }: { attemptId: number }) {
           </button>
 
           <SubmitDialog
-            open={submitDialogOpen}
+            open={submitDialogOpen && !submitError}
             pending={state.submitting}
             onCancel={() => setSubmitDialogOpen(false)}
             onConfirm={() => void controller.submitAttempt()}
