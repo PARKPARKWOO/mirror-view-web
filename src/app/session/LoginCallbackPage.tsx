@@ -18,7 +18,8 @@ import {
 import { useAuthSession } from './AuthSession';
 import { loginReturnStore } from './loginReturnStore';
 
-type ClaimState = 'idle' | 'claiming' | 'retry' | 'conflict' | 'expired';
+type ClaimState = 'idle' | 'claiming' | 'retry' | 'conflict' | 'expired' | 'rejected';
+type OperationOwnership = 'owned' | 'superseded' | 'stale';
 
 interface ClaimOperation {
   identity: string;
@@ -59,6 +60,13 @@ function terminalClaimState(error: unknown): 'conflict' | 'expired' | null {
   return null;
 }
 
+function claimFailureKind(error: unknown): 'uncertain' | 'idempotency-conflict' | 'rejected' {
+  if (!(error instanceof ApiError)) return 'uncertain';
+  if (error.code === 'CBT_IDEMPOTENCY_CONFLICT') return 'idempotency-conflict';
+  if (error.status === 0 || error.status === 408 || error.status >= 500) return 'uncertain';
+  return 'rejected';
+}
+
 export function LoginCallbackPage() {
   const navigate = useNavigate();
   const { status, user, beginLogin } = useAuthSession();
@@ -83,14 +91,14 @@ export function LoginCallbackPage() {
     };
   }, []);
 
-  const operationStillOwned = useCallback((operation: ClaimOperation): boolean => {
+  const operationOwnership = useCallback((operation: ClaimOperation): OperationOwnership => {
     if (
       !mountedRef.current ||
       operationRef.current !== operation ||
       identityRef.current !== operation.identity ||
       identityEpochRef.current !== operation.identityEpoch
     ) {
-      return false;
+      return 'stale';
     }
 
     try {
@@ -100,14 +108,21 @@ export function LoginCallbackPage() {
           guestSecretStore.getAttempt(operation.pending.attemptId),
           operation.secret,
         )
-      );
+      ) ? 'owned' : 'superseded';
     } catch {
-      return false;
+      return 'superseded';
     }
   }, []);
 
   const runClaim = useCallback((operation: ClaimOperation): void => {
-    if (operation.inFlight !== null || !operationStillOwned(operation)) return;
+    if (operation.inFlight !== null) return;
+    const startingOwnership = operationOwnership(operation);
+    if (startingOwnership === 'stale') return;
+    if (startingOwnership === 'superseded') {
+      operationRef.current = null;
+      setClaimState('retry');
+      return;
+    }
 
     setClaimState('claiming');
     const request = cbtApi
@@ -118,9 +133,17 @@ export function LoginCallbackPage() {
       )
       .then(
         (result) => {
-          if (!operationStillOwned(operation)) return;
-          if (result.attemptId !== operation.pending.attemptId) {
+          const ownership = operationOwnership(operation);
+          if (ownership === 'stale') return;
+          if (ownership === 'superseded') {
+            operationRef.current = null;
             setClaimState('retry');
+            return;
+          }
+          if (result.attemptId !== operation.pending.attemptId) {
+            clearIdempotencyKey(operation.operationName);
+            operationRef.current = null;
+            setClaimState('rejected');
             return;
           }
 
@@ -131,18 +154,32 @@ export function LoginCallbackPage() {
           navigate(operation.pending.returnTo, { replace: true });
         },
         (error: unknown) => {
-          if (!operationStillOwned(operation)) return;
+          const ownership = operationOwnership(operation);
+          if (ownership === 'stale') return;
+          if (ownership === 'superseded') {
+            operationRef.current = null;
+            setClaimState('retry');
+            return;
+          }
           const terminalState = terminalClaimState(error);
-          if (terminalState === null) {
+          if (terminalState !== null) {
+            pendingClaimStore.removeIfMatches(operation.pending);
+            removeSecretIfMatches(operation.pending.attemptId, operation.secret);
+            clearIdempotencyKey(operation.operationName);
+            operationRef.current = null;
+            setClaimState(terminalState);
+            return;
+          }
+
+          const failureKind = claimFailureKind(error);
+          if (failureKind === 'uncertain') {
             setClaimState('retry');
             return;
           }
 
-          pendingClaimStore.removeIfMatches(operation.pending);
-          removeSecretIfMatches(operation.pending.attemptId, operation.secret);
           clearIdempotencyKey(operation.operationName);
           operationRef.current = null;
-          setClaimState(terminalState);
+          setClaimState(failureKind === 'idempotency-conflict' ? 'retry' : 'rejected');
         },
       )
       .finally(() => {
@@ -150,7 +187,7 @@ export function LoginCallbackPage() {
       });
 
     operation.inFlight = request;
-  }, [navigate, operationStillOwned]);
+  }, [navigate, operationOwnership]);
 
   const createOperation = useCallback((currentIdentity: string): ClaimOperation | null => {
     try {
@@ -234,6 +271,15 @@ export function LoginCallbackPage() {
         <main aria-labelledby="claim-expired-title">
           <h1 id="claim-expired-title">응시 보관 기간이 지났습니다</h1>
           <p role="alert">응시 보관 기간이 지나 내 기록으로 저장할 수 없습니다.</p>
+        </main>
+      );
+    }
+
+    if (claimState === 'rejected') {
+      return (
+        <main aria-labelledby="claim-rejected-title">
+          <h1 id="claim-rejected-title">내 기록으로 저장할 수 없습니다</h1>
+          <p role="alert">현재 응시는 내 기록으로 저장할 수 없습니다.</p>
         </main>
       );
     }

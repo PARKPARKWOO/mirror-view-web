@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../app/api/apiError';
-import { AuthSessionProvider } from '../../../app/session/AuthSession';
+import { AuthSessionProvider, useAuthSession } from '../../../app/session/AuthSession';
 import { LOGIN_RETURN_STORAGE_KEY } from '../../../app/session/loginReturnStore';
 import { attemptResultContract } from '../../../test/fixtures/cbtFixtures';
 import { server } from '../../../test/msw/server';
@@ -17,6 +17,47 @@ import { ResultPage } from './ResultPage';
 const API_BASE_URL = 'http://localhost:10000';
 const PENDING_CLAIM_KEY = 'mirror-view.cbt.pending-claim.v1';
 const baseResult = parseAttemptResult(attemptResultContract.data);
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+function ResultSessionControl() {
+  const { refreshSession, user } = useAuthSession();
+  return (
+    <aside>
+      <span data-testid="result-session-id">{user?.id ?? 'none'}</span>
+      <button type="button" onClick={() => void refreshSession()}>결과 세션 교체</button>
+    </aside>
+  );
+}
+
+function renderResultWithChangingAccount() {
+  let requests = 0;
+  server.use(
+    http.get(`${API_BASE_URL}/api/v1/users/me`, () => {
+      requests += 1;
+      return HttpResponse.json({
+        success: true,
+        data: { id: requests === 1 ? 'result-user-a' : 'result-user-b', nickname: '결과 사용자' },
+      });
+    }),
+  );
+  return render(
+    <AuthSessionProvider>
+      <MemoryRouter initialEntries={['/cbt/attempts/41/result']}>
+        <Routes>
+          <Route path="/cbt/attempts/:attemptId/result" element={<ResultPage />} />
+        </Routes>
+        <ResultSessionControl />
+      </MemoryRouter>
+    </AuthSessionProvider>,
+  );
+}
 
 function installSession(session: 'anonymous' | 'authenticated'): void {
   server.use(
@@ -74,7 +115,13 @@ describe('result route ownership', () => {
     expect(guestSecretStore.getAttempt(42)?.token).toBe('unrelated-result-secret');
   });
 
-  it('loads an account-owned result without inventing an attempt token', async () => {
+  it('never reads guest secrets for an account-owned result and omits the attempt token', async () => {
+    guestSecretStore.putAttempt(41, 'stale-same-attempt-secret', '2099-08-12T00:00:00Z');
+    const originalGetItem = Storage.prototype.getItem;
+    const storageRead = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (key) {
+      if (key === 'mirror-view.cbt.attempt-secrets.v1') throw new Error('guest store unavailable');
+      return originalGetItem.call(this, key);
+    });
     const getResult = vi.spyOn(cbtApi, 'getResult').mockResolvedValue(baseResult);
 
     renderResult('/cbt/attempts/41/result', { session: 'authenticated' });
@@ -82,7 +129,43 @@ describe('result route ownership', () => {
     expect(await screen.findByRole('heading', { name: '응시 결과' })).toBeVisible();
     expect(getResult).toHaveBeenCalledTimes(1);
     expect(getResult).toHaveBeenCalledWith(41, undefined);
+    expect(storageRead).not.toHaveBeenCalledWith('mirror-view.cbt.attempt-secrets.v1');
     expect(screen.queryByRole('button', { name: '로그인하고 내 기록에 저장' })).toBeNull();
+  });
+
+  it('hides a settled account result and fetches exactly once for the replacement identity', async () => {
+    const resultA = { ...baseResult, score: 11 };
+    const resultB = { ...baseResult, score: 22 };
+    const getResult = vi.spyOn(cbtApi, 'getResult')
+      .mockResolvedValueOnce(resultA)
+      .mockResolvedValueOnce(resultB);
+
+    renderResultWithChangingAccount();
+    expect(await screen.findByText('11')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '결과 세션 교체' }));
+    await waitFor(() => expect(screen.getByTestId('result-session-id')).toHaveTextContent('result-user-b'));
+    expect(screen.queryByText('11')).toBeNull();
+    expect(await screen.findByText('22')).toBeVisible();
+    expect(getResult).toHaveBeenCalledTimes(2);
+    expect(getResult.mock.calls).toEqual([[41, undefined], [41, undefined]]);
+  });
+
+  it('ignores a late prior-account result after fetching the replacement identity once', async () => {
+    const lateA = createDeferred<AttemptResult>();
+    const resultA = { ...baseResult, score: 11 };
+    const resultB = { ...baseResult, score: 22 };
+    const getResult = vi.spyOn(cbtApi, 'getResult')
+      .mockReturnValueOnce(lateA.promise)
+      .mockResolvedValueOnce(resultB);
+
+    renderResultWithChangingAccount();
+    await waitFor(() => expect(getResult).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '결과 세션 교체' }));
+    expect(await screen.findByText('22')).toBeVisible();
+    await act(async () => lateA.resolve(resultA));
+    expect(screen.getByText('22')).toBeVisible();
+    expect(screen.queryByText('11')).toBeNull();
+    expect(getResult).toHaveBeenCalledTimes(2);
   });
 
   it.each(['0', '-1', '1.5', '01', '9007199254740992', 'attempt-id'])(

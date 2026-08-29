@@ -150,6 +150,11 @@ function createDeferred<T>() {
   return { promise, reject, resolve };
 }
 
+async function waitForClaimDestination(router: ReturnType<typeof createMemoryRouter>) {
+  await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+  expect(await screen.findByRole('heading', { name: '응시 결과' })).toBeVisible();
+}
+
 describe('AuthSessionProvider', () => {
   it('renders children while the initial cookie-session check is still pending', async () => {
     server.use(
@@ -756,7 +761,7 @@ describe('authenticated guest-attempt claim callback', () => {
       </StrictMode>,
     );
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    await waitForClaimDestination(router);
     expect(requests).toHaveLength(1);
     expect(requests[0].headers.get('X-CBT-Attempt-Token')).toBe('strict-callback-secret');
     expect(requests[0].headers.get('Idempotency-Key')).toMatch(
@@ -786,7 +791,7 @@ describe('authenticated guest-attempt claim callback', () => {
 
     const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    await waitForClaimDestination(router);
     expect(requests).toHaveLength(1);
     expect(requests[0].headers.get('X-CBT-Attempt-Token')).toBeNull();
     expect(requests[0].headers.get('Idempotency-Key')).toMatch(
@@ -825,12 +830,14 @@ describe('authenticated guest-attempt claim callback', () => {
     },
   );
 
-  it('retains pending data and the same key across a transient retry without another login', async () => {
+  it.each([0, 408, 503])(
+    'retains pending data and the same key across an uncertain status %s retry',
+    async (status) => {
     seedPendingClaim('transient-retry-secret');
     const claimAttempt = vi
       .spyOn(cbtApi, 'claimAttempt')
       .mockRejectedValueOnce(
-        new ApiError(503, 'CBT_CLAIM_UPSTREAM_UNAVAILABLE', 'raw transient response'),
+        new ApiError(status, 'CBT_CLAIM_UPSTREAM_UNAVAILABLE', 'raw transient response'),
       )
       .mockResolvedValueOnce(claimedResult);
 
@@ -852,18 +859,58 @@ describe('authenticated guest-attempt claim callback', () => {
     fireEvent.click(retry);
     fireEvent.click(retry);
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    await waitForClaimDestination(router);
     expect(claimAttempt).toHaveBeenCalledTimes(2);
     expect(claimAttempt.mock.calls[1][2]).toBe(claimAttempt.mock.calls[0][2]);
     expect(guestSecretStore.getAttempt(41)).toBeNull();
     expect(pendingClaimStore.get()).toBeNull();
     expect(readClaimOperationKey()).toBeUndefined();
+    },
+  );
+
+  it('clears a deterministic idempotency conflict and retries with a new operation key', async () => {
+    seedPendingClaim('idempotency-conflict-secret');
+    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt')
+      .mockRejectedValueOnce(new ApiError(409, 'CBT_IDEMPOTENCY_CONFLICT', 'raw conflict'))
+      .mockResolvedValueOnce(claimedResult);
+    const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
+
+    const retry = await screen.findByRole('button', { name: '내 기록 저장 다시 시도' });
+    const firstKey = claimAttempt.mock.calls[0][2];
+    expect(readClaimOperationKey()).toBeUndefined();
+    expect(pendingClaimStore.get()).not.toBeNull();
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('idempotency-conflict-secret');
+    fireEvent.click(retry);
+
+    await waitForClaimDestination(router);
+    expect(claimAttempt).toHaveBeenCalledTimes(2);
+    expect(claimAttempt.mock.calls[1][2]).not.toBe(firstKey);
+  });
+
+  it('clears the operation key and shows a terminal state for another structured 4xx', async () => {
+    seedPendingClaim('deterministic-fourxx-secret');
+    vi.spyOn(cbtApi, 'claimAttempt').mockRejectedValue(
+      new ApiError(422, 'CBT_ATTEMPT_STATE_INVALID', 'raw invalid state'),
+    );
+
+    renderAppAt('/login/callback', { session: 'authenticated' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '현재 응시는 내 기록으로 저장할 수 없습니다.',
+    );
+    expect(readClaimOperationKey()).toBeUndefined();
+    expect(pendingClaimStore.get()).not.toBeNull();
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('deterministic-fourxx-secret');
+    expect(screen.queryByRole('button', { name: '내 기록 저장 다시 시도' })).toBeNull();
+    expect(document.body).not.toHaveTextContent('raw invalid state');
   });
 
   it('does not delete or navigate when a newer pending record and secret replace the operation snapshot', async () => {
     const response = createDeferred<AttemptResult>();
     seedPendingClaim('old-operation-secret');
-    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt').mockReturnValue(response.promise);
+    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt')
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce(claimedResult);
     const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
 
     await waitFor(() => expect(claimAttempt).toHaveBeenCalledTimes(1));
@@ -876,10 +923,6 @@ describe('authenticated guest-attempt claim callback', () => {
     await act(async () => {
       response.resolve(claimedResult);
     });
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    });
-
     expect(router.state.location.pathname).toBe('/login/callback');
     expect(guestSecretStore.getAttempt(41)?.token).toBe('newer-operation-secret');
     expect(pendingClaimStore.get()).toEqual({
@@ -887,6 +930,16 @@ describe('authenticated guest-attempt claim callback', () => {
       returnTo: '/cbt/attempts/41/result?operation=newer',
     });
     expect(readClaimOperationKey()).toBe(operationKey);
+    const retry = await screen.findByRole('button', { name: '내 기록 저장 다시 시도' });
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
+        '/cbt/attempts/41/result?operation=newer',
+      ),
+    );
+    expect(await screen.findByRole('heading', { name: '응시 결과' })).toBeVisible();
+    expect(claimAttempt).toHaveBeenCalledTimes(2);
+    expect(claimAttempt.mock.calls[1]).toEqual([41, 'newer-operation-secret', operationKey]);
   });
 
   it('keeps exact claim data when the callback unmounts before a late success', async () => {
