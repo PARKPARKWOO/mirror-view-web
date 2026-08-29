@@ -168,7 +168,7 @@ export const cbtApi = {
 
   async resolveWrongAnswer(questionId: number): Promise<WrongAnswerRow> {
     const safeId = requirePositiveCbtId(questionId, 'questionId');
-    return requestAndParse(
+    const resolved = await requestAndParse(
       {
         method: 'POST',
         url: `/api/v1/cbt/me/wrong-answers/${safeId}/resolve`,
@@ -176,6 +176,8 @@ export const cbtApi = {
       },
       parseWrongAnswerRow,
     );
+    if (resolved.questionId !== safeId) throw new CbtContractError('CBT_WRONG_RESOLVE_MISMATCH');
+    return resolved;
   },
 
   async createWrongRetry(

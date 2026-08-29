@@ -4,6 +4,10 @@ import { useAuthSession } from '../../../app/session/AuthSession';
 import { cbtApi } from '../api/cbtApi';
 import type { AttemptHistoryItem, AttemptMode, AttemptStatus } from '../api/contracts';
 
+export function historyRenderKey(owner: string, mode: AttemptMode | 'ALL', status: AttemptStatus | 'ALL', size: number) {
+  return `${owner}:${mode}:${status}:${size}`;
+}
+
 type LoadState = 'loading' | 'ready' | 'error';
 
 const statusLabels: Record<AttemptStatus, string> = {
@@ -21,7 +25,8 @@ export function HistoryPage() {
   const [mode, setMode] = useState<AttemptMode | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<AttemptStatus | 'ALL'>('ALL');
   const [size, setSize] = useState(20);
-  const [ownerState, setOwnerState] = useState(ownerKey);
+  const renderKey = historyRenderKey(ownerKey, mode, statusFilter, size);
+  const [loadedRenderKey, setLoadedRenderKey] = useState(renderKey);
   const [state, setState] = useState<LoadState>('loading');
   const [items, setItems] = useState<AttemptHistoryItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -38,7 +43,7 @@ export function HistoryPage() {
     operationRef.current = key;
     const snapshot = { ownerKey, mode, statusFilter, size, cursor };
     if (cursor === undefined) {
-      setOwnerState(ownerKey);
+      setLoadedRenderKey(renderKey);
       setItems([]);
       setNextCursor(null);
     }
@@ -63,7 +68,7 @@ export function HistoryPage() {
 
   useEffect(() => { load(); }, [ownerKey, mode, statusFilter, size]);
 
-  const visibleItems = ownerState === ownerKey ? items : [];
+  const visibleItems = loadedRenderKey === renderKey ? items : [];
   return (
     <main className="cbt-page" aria-labelledby="history-title">
       <h1 id="history-title">응시 기록</h1>
@@ -84,7 +89,7 @@ export function HistoryPage() {
       {state === 'ready' && visibleItems.length === 0 ? <p role="status">응시 기록이 없습니다.</p> : null}
       <ul aria-label="응시 기록 목록">
         {visibleItems.map((item) => <li key={item.attemptId}><article>
-          <h2>{item.examName}</h2><p>{item.paperTitle}</p><p>{statusLabels[item.status]}</p>
+          <h2>{item.examName ?? '오답 재응시'}</h2><p>{item.paperTitle ?? '선택한 오답 문항'}</p><p>{statusLabels[item.status]}</p>
           <p>제출 시각: {item.submittedAt ?? '없음'}</p><p>점수: {item.score ?? '없음'}</p>
           <p>정답 수: {item.correctCount ?? '없음'} / {item.totalCount}</p>
         </article></li>)}

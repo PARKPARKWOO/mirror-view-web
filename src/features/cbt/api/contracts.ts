@@ -156,8 +156,8 @@ export interface AttemptResult {
 export interface AttemptHistoryItem {
   attemptId: number;
   sourceType: AttemptSourceType;
-  examName: string;
-  paperTitle: string;
+  examName: string | null;
+  paperTitle: string | null;
   mode: AttemptMode;
   status: AttemptStatus;
   submittedAt: ISO8601 | null;
@@ -625,6 +625,9 @@ function parseAttemptHistoryItem(value: unknown): AttemptHistoryItem {
     'submittedAt', 'score', 'correctCount', 'totalCount',
   ]);
   const status = requireLiteral(item.status, attemptStatuses);
+  const sourceType = requireLiteral(item.sourceType, attemptSourceTypes);
+  const examName = requireNullableString(item.examName);
+  const paperTitle = requireNullableString(item.paperTitle);
   const submittedAt = requireNullableString(item.submittedAt);
   const score = item.score === null ? null : requireNumber(item.score);
   const correctCount = item.correctCount === null ? null : requireInteger(item.correctCount);
@@ -634,11 +637,17 @@ function parseAttemptHistoryItem(value: unknown): AttemptHistoryItem {
   ) {
     throw new CbtContractError('CBT_HISTORY_STATUS_INVALID');
   }
+  if (
+    (sourceType === 'PAPER' && (examName === null || paperTitle === null)) ||
+    (sourceType === 'WRONG_RETRY' && (examName !== null || paperTitle !== null))
+  ) {
+    throw new CbtContractError('CBT_HISTORY_SOURCE_INVALID');
+  }
   return {
     attemptId: requirePositiveCbtId(item.attemptId, 'attemptId'),
-    sourceType: requireLiteral(item.sourceType, attemptSourceTypes),
-    examName: requireString(item.examName),
-    paperTitle: requireString(item.paperTitle),
+    sourceType,
+    examName,
+    paperTitle,
     mode: requireLiteral(item.mode, attemptModes),
     status,
     submittedAt,

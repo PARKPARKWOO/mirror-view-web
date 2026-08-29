@@ -5,18 +5,24 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../app/api/apiError';
 import { appRoutes } from '../../../app/router';
-import { AuthSessionProvider } from '../../../app/session/AuthSession';
+import { AuthSessionProvider, useAuthSession } from '../../../app/session/AuthSession';
 import * as authApi from '../../../app/session/authApi';
 import { loginReturnStore } from '../../../app/session/loginReturnStore';
 import { wrongAnswerContract, wrongRetryContract } from '../../../test/fixtures/cbtFixtures';
-import { renderAppAt, waitForRouterIdle } from '../../../test/render';
+import { renderAppAt, testServer, waitForRouterIdle } from '../../../test/render';
 import { cbtApi } from '../api/cbtApi';
 import { toggleWrongAnswerSelection } from './WrongAnswerSelection';
+import { wrongAnswersRenderKey } from './WrongAnswersPage';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
   return { promise, resolve };
+}
+
+function IdentityControl() {
+  const { refreshSession, user } = useAuthSession();
+  return <><span data-testid="wrong-owner">{user?.id}</span><button type="button" onClick={() => void refreshSession()}>오답 계정 교체</button></>;
 }
 
 describe('wrong answer selection order', () => {
@@ -28,6 +34,13 @@ describe('wrong answer selection order', () => {
     selection = toggleWrongAnswerSelection(selection, 502, true, true);
     expect(selection).toEqual([501, 502]);
     expect(toggleWrongAnswerSelection(selection, 503, true, false)).toEqual(selection);
+  });
+
+  it('changes the render snapshot synchronously for owner, filter, and size inputs', () => {
+    const loaded = wrongAnswersRenderKey('owner-a', 'ALL', 20);
+    expect(wrongAnswersRenderKey('owner-b', 'ALL', 20)).not.toBe(loaded);
+    expect(wrongAnswersRenderKey('owner-a', 'ACTIVE', 20)).not.toBe(loaded);
+    expect(wrongAnswersRenderKey('owner-a', 'ALL', 50)).not.toBe(loaded);
   });
 });
 
@@ -102,6 +115,39 @@ describe('account wrong answers', () => {
     expect(screen.getByRole('checkbox', { name: /Choose the second answer/ })).toBeChecked();
   });
 
+  it('disables resolve immediately while its exact operation is in flight', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    const pending = deferred<never>();
+    vi.spyOn(cbtApi, 'resolveWrongAnswer').mockReturnValue(pending.promise);
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    const button = (await screen.findAllByRole('button', { name: '해결 처리' }))[0]!;
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+  });
+
+  it('lets Account B resolve the same question while ignoring Account A late completion', async () => {
+    let sessions = 0;
+    testServer.use(http.get('*/api/v1/users/me', () => {
+      sessions += 1;
+      return HttpResponse.json({ success: true, data: { id: sessions === 1 ? 'wrong-a' : 'wrong-b', nickname: '사용자' } });
+    }));
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    const lateA = deferred<never>();
+    const resolvedB = { ...wrongAnswerContract.data.items[0], status: 'RESOLVED' as const, wrongCount: 7 };
+    const resolveWrong = vi.spyOn(cbtApi, 'resolveWrongAnswer')
+      .mockReturnValueOnce(lateA.promise)
+      .mockResolvedValueOnce(resolvedB as never);
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/cbt/wrong-answers'] });
+    render(<AuthSessionProvider><RouterProvider router={router} /><IdentityControl /></AuthSessionProvider>);
+    fireEvent.click((await screen.findAllByRole('button', { name: '해결 처리' }))[0]!);
+    fireEvent.click(screen.getByRole('button', { name: '오답 계정 교체' }));
+    await waitFor(() => expect(screen.getByTestId('wrong-owner')).toHaveTextContent('wrong-b'));
+    fireEvent.click((await screen.findAllByRole('button', { name: '해결 처리' }))[0]!);
+    await waitFor(() => expect(resolveWrong).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('오답 횟수: 7')).toBeVisible();
+  });
+
   it('retries uncertain creation with the same key, then navigates once without guest storage', async () => {
     vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({
       items: wrongAnswerContract.data.items as never,
@@ -123,6 +169,7 @@ describe('account wrong answers', () => {
     const retry = await screen.findByRole('button', { name: '같은 요청으로 다시 시도' });
     const firstKey = create.mock.calls[0]![1];
     fireEvent.click(retry);
+    fireEvent.click(await screen.findByRole('button', { name: '재응시 계속하기' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/61'));
     expect(create.mock.calls[0]![0]).toEqual([502, 501]);
     expect(create.mock.calls[1]![1]).toBe(firstKey);
@@ -143,9 +190,46 @@ describe('account wrong answers', () => {
     fireEvent.click(screen.getByRole('button', { name: '선택 문항 다시 풀기' }));
     const fresh = await screen.findByRole('button', { name: '새 요청 키로 다시 시도' });
     fireEvent.click(fresh);
+    fireEvent.click(await screen.findByRole('button', { name: '재응시 계속하기' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/61'));
     expect(create).toHaveBeenCalledTimes(2);
     expect(create.mock.calls[1]![1]).not.toBe(create.mock.calls[0]![1]);
+  });
+
+  it('installs retry single-flight before a reentrant transport callback', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    const pending = deferred<never>();
+    let reentered = false;
+    let submit!: HTMLElement;
+    const create = vi.spyOn(cbtApi, 'createWrongRetry').mockImplementation(() => {
+      if (!reentered) {
+        reentered = true;
+        fireEvent.click(submit);
+      }
+      return pending.promise;
+    });
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Which option is correct/ }));
+    submit = screen.getByRole('button', { name: '선택 문항 다시 풀기' });
+    fireEvent.click(submit);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders retry counts for approval before deliberate one-time navigation', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    vi.spyOn(cbtApi, 'createWrongRetry').mockResolvedValue(wrongRetryContract.data);
+    vi.spyOn(cbtApi, 'getAttempt').mockReturnValue(new Promise(() => undefined));
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Which option is correct/ }));
+    fireEvent.click(screen.getByRole('button', { name: '선택 문항 다시 풀기' }));
+    expect(await screen.findByText('포함 1개, 제외 1개')).toBeVisible();
+    expect(router.state.location.pathname).toBe('/cbt/wrong-answers');
+    const continueButton = screen.getByRole('button', { name: '재응시 계속하기' });
+    fireEvent.click(continueButton);
+    fireEvent.click(continueButton);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/61'));
   });
 
   it('ignores late retry success after selection changes and becomes recoverable', async () => {

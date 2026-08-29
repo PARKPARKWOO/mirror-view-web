@@ -10,6 +10,7 @@ import { loginReturnStore } from '../../../app/session/loginReturnStore';
 import { attemptHistoryContract } from '../../../test/fixtures/cbtFixtures';
 import { renderAppAt, testServer, waitForRouterIdle } from '../../../test/render';
 import { cbtApi } from '../api/cbtApi';
+import { historyRenderKey } from './HistoryPage';
 
 function IdentityControl() {
   const { refreshSession, user } = useAuthSession();
@@ -17,6 +18,13 @@ function IdentityControl() {
 }
 
 describe('account attempt history', () => {
+  it('changes the render snapshot synchronously for owner, mode, filter, and size inputs', () => {
+    const loaded = historyRenderKey('owner-a', 'ALL', 'ALL', 20);
+    expect(historyRenderKey('owner-b', 'ALL', 'ALL', 20)).not.toBe(loaded);
+    expect(historyRenderKey('owner-a', 'EXAM', 'ALL', 20)).not.toBe(loaded);
+    expect(historyRenderKey('owner-a', 'ALL', 'SUBMITTED', 20)).not.toBe(loaded);
+    expect(historyRenderKey('owner-a', 'ALL', 'ALL', 50)).not.toBe(loaded);
+  });
   it.each(['anonymous', 'checking'] as const)('%s renders no account request', async (session) => {
     const list = vi.spyOn(cbtApi, 'listMyAttempts');
     if (session === 'checking') {
@@ -79,6 +87,22 @@ describe('account attempt history', () => {
     expect(screen.queryByText('Contract Fixture Exam')).toBeNull();
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(list.mock.calls[1]![0]).toEqual({ status: 'SUBMITTED', size: 20 });
+  });
+
+  it('renders safe labels for a WRONG_RETRY history row with nullable names', async () => {
+    vi.spyOn(cbtApi, 'listMyAttempts').mockResolvedValue({
+      items: [{
+        ...attemptHistoryContract.data.items[0],
+        sourceType: 'WRONG_RETRY',
+        examName: null,
+        paperTitle: null,
+      }] as never,
+      nextCursor: null,
+    });
+    const { router } = renderAppAt('/cbt/history', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    expect(await screen.findByRole('heading', { name: '오답 재응시' })).toBeVisible();
+    expect(screen.getByText('선택한 오답 문항')).toBeVisible();
   });
 
   it('masks settled Account A rows and loads Account B exactly once', async () => {

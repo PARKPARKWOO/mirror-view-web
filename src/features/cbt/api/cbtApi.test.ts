@@ -288,6 +288,34 @@ describe('cbtApi account learning contracts', () => {
     await expect(cbtApi.resolveWrongAnswer(0)).rejects.toThrow();
   });
 
+  it('rejects a resolve response for a different requested question', async () => {
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers/501/resolve`, () =>
+        HttpResponse.json({ success: true, data: { ...wrongAnswerContract.data.items[0], questionId: 502 } }),
+      ),
+    );
+    await expect(cbtApi.resolveWrongAnswer(501)).rejects.toThrow(CbtContractError);
+  });
+
+  it('accepts nullable WRONG_RETRY labels and rejects source/label mismatches', async () => {
+    const retryItem = {
+      ...attemptHistoryContract.data.items[0],
+      sourceType: 'WRONG_RETRY',
+      examName: null,
+      paperTitle: null,
+    };
+    server.use(http.get(`${API_BASE_URL}/api/v1/cbt/me/attempts`, () => HttpResponse.json({
+      success: true, data: { items: [retryItem], nextCursor: null },
+    })));
+    await expect(cbtApi.listMyAttempts({})).resolves.toMatchObject({ items: [retryItem] });
+
+    server.use(http.get(`${API_BASE_URL}/api/v1/cbt/me/attempts`, () => HttpResponse.json({
+      success: true,
+      data: { items: [{ ...retryItem, sourceType: 'PAPER' }], nextCursor: null },
+    })));
+    await expect(cbtApi.listMyAttempts({})).rejects.toThrow(CbtContractError);
+  });
+
   it('sends exact ordered unique retry IDs and parses the flat copied response', async () => {
     let request: Request | undefined;
     server.use(
