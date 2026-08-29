@@ -18,6 +18,7 @@ type RetryState = 'idle' | 'running' | 'uncertain' | 'fresh-key' | 'rejected' | 
 interface ResolveOperation {
   owner: string;
   questionId: number;
+  listGeneration: number;
   token: object;
 }
 
@@ -49,6 +50,7 @@ export function WrongAnswersPage() {
   const renderedOwnerRef = useRef(owner);
   const mountedRef = useRef(true);
   const listOperationRef = useRef<string | null>(null);
+  const listGenerationRef = useRef(0);
   const resolveOperationsRef = useRef(new Map<string, ResolveOperation>());
   const retryOperationRef = useRef<RetryOperation | null>(null);
   const [statusFilter, setStatusFilter] = useState<WrongAnswerStatus | 'ALL'>('ALL');
@@ -79,6 +81,13 @@ export function WrongAnswersPage() {
     listOperationRef.current = key;
     const snapshotOwner = owner;
     if (cursor === undefined) {
+      listGenerationRef.current += 1;
+      for (const [operationKey, operation] of resolveOperationsRef.current) {
+        if (operation.owner === owner && operation.listGeneration < listGenerationRef.current) {
+          resolveOperationsRef.current.delete(operationKey);
+        }
+      }
+      setResolvingKeys((current) => current.filter((operationKey) => resolveOperationsRef.current.has(operationKey)));
       setLoadedRenderKey(renderKey);
       setRows([]);
       setSelection([]);
@@ -110,12 +119,16 @@ export function WrongAnswersPage() {
   const resolveRow = (row: WrongAnswerRow) => {
     const operationKey = `${owner}:${row.questionId}`;
     if (row.status !== 'ACTIVE' || resolveOperationsRef.current.has(operationKey)) return;
-    const operation: ResolveOperation = { owner, questionId: row.questionId, token: {} };
+    const operation: ResolveOperation = { owner, questionId: row.questionId, listGeneration: listGenerationRef.current, token: {} };
     resolveOperationsRef.current.set(operationKey, operation);
     setResolvingKeys((current) => current.includes(operationKey) ? current : [...current, operationKey]);
     void cbtApi.resolveWrongAnswer(row.questionId).then(
       (resolved) => {
-        if (!mountedRef.current || ownerRef.current !== operation.owner || resolveOperationsRef.current.get(operationKey) !== operation) return;
+        if (
+          !mountedRef.current || ownerRef.current !== operation.owner ||
+          listGenerationRef.current !== operation.listGeneration ||
+          resolveOperationsRef.current.get(operationKey) !== operation
+        ) return;
         setRows((current) => current.map((item) => item.questionId === row.questionId ? resolved : item));
         if (resolved.status !== 'ACTIVE') setSelection((current) => current.filter((id) => id !== row.questionId));
       },

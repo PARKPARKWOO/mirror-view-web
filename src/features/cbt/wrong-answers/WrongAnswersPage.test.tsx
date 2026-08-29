@@ -148,6 +148,38 @@ describe('account wrong answers', () => {
     expect(await screen.findByText('오답 횟수: 7')).toBeVisible();
   });
 
+  it('does not let an older resolve overwrite a newer same-owner first-page result', async () => {
+    const rows = wrongAnswerContract.data.items;
+    const newerActive = { ...rows[0], wrongCount: 11, status: 'ACTIVE' as const };
+    const list = vi.spyOn(cbtApi, 'listWrongAnswers')
+      .mockResolvedValueOnce({ items: rows as never, nextCursor: null })
+      .mockResolvedValueOnce({ items: [newerActive] as never, nextCursor: null });
+    const lateResolve = deferred<never>();
+    const currentResolve = deferred<never>();
+    const resolve = vi.spyOn(cbtApi, 'resolveWrongAnswer')
+      .mockReturnValueOnce(lateResolve.promise)
+      .mockReturnValueOnce(currentResolve.promise);
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+
+    fireEvent.click((await screen.findAllByRole('button', { name: '해결 처리' }))[0]!);
+    fireEvent.change(screen.getByRole('combobox', { name: '오답 상태' }), { target: { value: 'ACTIVE' } });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('오답 횟수: 11')).toBeVisible();
+    const currentButton = screen.getByRole('button', { name: '해결 처리' });
+    expect(currentButton).toBeEnabled();
+    fireEvent.click(currentButton);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(currentButton).toBeDisabled();
+
+    lateResolve.resolve({ ...newerActive, wrongCount: 99, status: 'RESOLVED' } as never);
+    await waitFor(() => expect(screen.getByRole('button', { name: '해결 처리' })).toBeDisabled());
+    expect(screen.getByText('오답 횟수: 11')).toBeVisible();
+    expect(screen.queryByText('오답 횟수: 99')).toBeNull();
+    currentResolve.resolve({ ...newerActive, wrongCount: 22, status: 'RESOLVED' } as never);
+    expect(await screen.findByText('오답 횟수: 22')).toBeVisible();
+  });
+
   it('retries uncertain creation with the same key, then navigates once without guest storage', async () => {
     vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({
       items: wrongAnswerContract.data.items as never,
