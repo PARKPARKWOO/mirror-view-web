@@ -1,0 +1,168 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { HttpResponse, http } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../../app/api/apiError';
+import { appRoutes } from '../../../app/router';
+import { AuthSessionProvider } from '../../../app/session/AuthSession';
+import * as authApi from '../../../app/session/authApi';
+import { loginReturnStore } from '../../../app/session/loginReturnStore';
+import { wrongAnswerContract, wrongRetryContract } from '../../../test/fixtures/cbtFixtures';
+import { renderAppAt, waitForRouterIdle } from '../../../test/render';
+import { cbtApi } from '../api/cbtApi';
+import { toggleWrongAnswerSelection } from './WrongAnswerSelection';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+describe('wrong answer selection order', () => {
+  it('removes only a deselected ID and appends it when reselected', () => {
+    let selection: number[] = [];
+    selection = toggleWrongAnswerSelection(selection, 502, true, true);
+    selection = toggleWrongAnswerSelection(selection, 501, true, true);
+    selection = toggleWrongAnswerSelection(selection, 502, false, true);
+    selection = toggleWrongAnswerSelection(selection, 502, true, true);
+    expect(selection).toEqual([501, 502]);
+    expect(toggleWrongAnswerSelection(selection, 503, true, false)).toEqual(selection);
+  });
+});
+
+describe('account wrong answers', () => {
+  it.each(['anonymous', 'checking'] as const)('%s performs zero account calls', async (session) => {
+    const list = vi.spyOn(cbtApi, 'listWrongAnswers');
+    if (session === 'checking') {
+      vi.spyOn(authApi, 'getCurrentSession').mockReturnValue(new Promise(() => undefined));
+    }
+    const navigateExternal = vi.fn();
+    let router;
+    if (session === 'anonymous') {
+      const { testServer } = await import('../../../test/render');
+      testServer.use(http.get('*/api/v1/users/me', () => HttpResponse.json(
+        { success: false, code: 'UNAUTHORIZED', message: '로그인이 필요합니다.' },
+        { status: 401 },
+      )));
+      router = createMemoryRouter(appRoutes, { initialEntries: ['/cbt/wrong-answers?status=ACTIVE#pick'] });
+      render(<AuthSessionProvider navigateExternal={navigateExternal}><RouterProvider router={router} /></AuthSessionProvider>);
+    } else {
+      ({ router } = renderAppAt('/cbt/wrong-answers?status=ACTIVE#pick'));
+    }
+    await waitForRouterIdle(router);
+    if (session === 'anonymous') {
+      expect(await screen.findByRole('heading', { name: '로그인이 필요합니다' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '카카오로 로그인' }));
+      expect(loginReturnStore.load()).toBe('/cbt/wrong-answers?status=ACTIVE#pick');
+      expect(navigateExternal).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await screen.findByRole('status')).toHaveTextContent('로그인 상태를 확인하고 있습니다.');
+    }
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('renders server rows, corrected label, exact paging, and clears hidden selection on filter reset', async () => {
+    const rows = wrongAnswerContract.data.items;
+    const list = vi.spyOn(cbtApi, 'listWrongAnswers')
+      .mockResolvedValueOnce({ items: rows as never, nextCursor: 'server-wrong-next' })
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+      .mockResolvedValueOnce({ items: [{ ...rows[0], status: 'RESOLVED' }] as never, nextCursor: null });
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+
+    expect(await screen.findByRole('heading', { name: '오답 노트' })).toBeVisible();
+    expect(screen.getByText('정답이 정정된 문항')).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Choose the second answer/ }));
+    fireEvent.click(screen.getByRole('button', { name: '오답 더 보기' }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(list.mock.calls[1]![0]).toEqual({ cursor: 'server-wrong-next', size: 20 });
+    fireEvent.change(screen.getByRole('combobox', { name: '오답 상태' }), {
+      target: { value: 'RESOLVED' },
+    });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    expect(list.mock.calls[2]![0]).toEqual({ status: 'RESOLVED', size: 20 });
+    expect(screen.queryByRole('button', { name: '선택 문항 다시 풀기' })).toBeNull();
+  });
+
+  it('adopts resolve response, prevents duplicate resolve, and preserves unrelated selection', async () => {
+    const rows = wrongAnswerContract.data.items;
+    const list = vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: rows as never, nextCursor: null });
+    const resolved = { ...rows[0], status: 'RESOLVED' as const, wrongCount: 9 };
+    const resolveWrong = vi.spyOn(cbtApi, 'resolveWrongAnswer').mockResolvedValue(resolved as never);
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Choose the second answer/ }));
+    const button = screen.getAllByRole('button', { name: '해결 처리' })[0]!;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(resolveWrong).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('오답 횟수: 9')).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: /Choose the second answer/ })).toBeChecked();
+  });
+
+  it('retries uncertain creation with the same key, then navigates once without guest storage', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({
+      items: wrongAnswerContract.data.items as never,
+      nextCursor: null,
+    });
+    const create = vi.spyOn(cbtApi, 'createWrongRetry')
+      .mockRejectedValueOnce(new ApiError(503, 'UNAVAILABLE', 'raw'))
+      .mockResolvedValueOnce(wrongRetryContract.data);
+    vi.spyOn(cbtApi, 'getAttempt').mockReturnValue(new Promise(() => undefined));
+    const storageRead = vi.spyOn(Storage.prototype, 'getItem');
+    const storageWrite = vi.spyOn(Storage.prototype, 'setItem');
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Choose the second answer/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Which option is correct/ }));
+    const submit = screen.getByRole('button', { name: '선택 문항 다시 풀기' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    const retry = await screen.findByRole('button', { name: '같은 요청으로 다시 시도' });
+    const firstKey = create.mock.calls[0]![1];
+    fireEvent.click(retry);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/61'));
+    expect(create.mock.calls[0]![0]).toEqual([502, 501]);
+    expect(create.mock.calls[1]![1]).toBe(firstKey);
+    expect(document.body).not.toHaveTextContent('raw');
+    expect(storageRead.mock.calls.flat()).not.toContain('mirror-view.cbt.attempt-secrets.v1');
+    expect(storageWrite.mock.calls.flat()).not.toContain('mirror-view.cbt.attempt-secrets.v1');
+  });
+
+  it('uses a deliberate fresh key after idempotency conflict', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    vi.spyOn(cbtApi, 'getAttempt').mockReturnValue(new Promise(() => undefined));
+    const create = vi.spyOn(cbtApi, 'createWrongRetry')
+      .mockRejectedValueOnce(new ApiError(409, 'CBT_IDEMPOTENCY_CONFLICT', 'raw'))
+      .mockResolvedValueOnce(wrongRetryContract.data);
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Which option is correct/ }));
+    fireEvent.click(screen.getByRole('button', { name: '선택 문항 다시 풀기' }));
+    const fresh = await screen.findByRole('button', { name: '새 요청 키로 다시 시도' });
+    fireEvent.click(fresh);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/61'));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]![1]).not.toBe(create.mock.calls[0]![1]);
+  });
+
+  it('ignores late retry success after selection changes and becomes recoverable', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: wrongAnswerContract.data.items as never, nextCursor: null });
+    const late = deferred<typeof wrongRetryContract.data>();
+    const create = vi.spyOn(cbtApi, 'createWrongRetry').mockReturnValue(late.promise);
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+    const first = await screen.findByRole('checkbox', { name: /Which option is correct/ });
+    const second = screen.getByRole('checkbox', { name: /Choose the second answer/ });
+    fireEvent.click(first);
+    fireEvent.click(second);
+    fireEvent.click(screen.getByRole('button', { name: '선택 문항 다시 풀기' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    fireEvent.click(second);
+    late.resolve(wrongRetryContract.data);
+    await waitFor(() => expect(screen.getByRole('button', { name: '선택 문항 다시 풀기' })).toBeVisible());
+    expect(router.state.location.pathname).toBe('/cbt/wrong-answers');
+  });
+});

@@ -76,6 +76,26 @@ export const appRoutes: RouteObject[] = [
           return { Component: ResultPage };
         },
       },
+      {
+        path: 'history',
+        lazy: async () => {
+          const [{ HistoryPage }, { RequireUser }] = await Promise.all([
+            import('../features/cbt/history/HistoryPage'),
+            import('./session/RequireUser'),
+          ]);
+          return { Component: () => <RequireUser><HistoryPage /></RequireUser> };
+        },
+      },
+      {
+        path: 'wrong-answers',
+        lazy: async () => {
+          const [{ WrongAnswersPage }, { RequireUser }] = await Promise.all([
+            import('../features/cbt/wrong-answers/WrongAnswersPage'),
+            import('./session/RequireUser'),
+          ]);
+          return { Component: () => <RequireUser><WrongAnswersPage /></RequireUser> };
+        },
+      },
     ],
   },
   {

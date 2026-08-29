@@ -153,6 +153,38 @@ export interface AttemptResult {
   items: AttemptResultItem[];
 }
 
+export interface AttemptHistoryItem {
+  attemptId: number;
+  sourceType: AttemptSourceType;
+  examName: string;
+  paperTitle: string;
+  mode: AttemptMode;
+  status: AttemptStatus;
+  submittedAt: ISO8601 | null;
+  score: number | null;
+  correctCount: number | null;
+  totalCount: number;
+}
+
+export type WrongAnswerStatus = 'ACTIVE' | 'RESOLVED';
+
+export interface WrongAnswerRow {
+  questionId: number;
+  currentQuestionRevisionId: number;
+  status: WrongAnswerStatus;
+  wrongCount: number;
+  lastWrongAt: ISO8601;
+  subjectName: string;
+  bodyPreview: string;
+  correctedSinceLastWrong: boolean;
+}
+
+export interface WrongRetryCreated {
+  attemptId: number;
+  includedCount: number;
+  excludedCount: number;
+}
+
 export class CbtContractError extends Error {
   constructor(message = 'CBT_CONTRACT_INVALID') {
     super(message);
@@ -228,6 +260,7 @@ const attemptModes = new Set<AttemptMode>(['EXAM', 'PRACTICE']);
 const attemptSourceTypes = new Set<AttemptSourceType>(['PAPER', 'WRONG_RETRY']);
 const attemptStatuses = new Set<AttemptStatus>(['IN_PROGRESS', 'SUBMITTED', 'ABANDONED']);
 const answerOutcomes = new Set<AnswerOutcome>(['CORRECT', 'INCORRECT', 'OMITTED']);
+const wrongAnswerStatuses = new Set<WrongAnswerStatus>(['ACTIVE', 'RESOLVED']);
 
 export function requireControlledAsset(value: unknown): ControlledAsset {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -582,5 +615,74 @@ export function parseAttemptResult(value: unknown): AttemptResult {
     totalCount: requireInteger(result.totalCount),
     submittedAt: requireString(result.submittedAt),
     items: requireArray(result.items, parseAttemptResultItem),
+  };
+}
+
+function parseAttemptHistoryItem(value: unknown): AttemptHistoryItem {
+  const item = requireRecord(value);
+  requireExactKeys(item, [
+    'attemptId', 'sourceType', 'examName', 'paperTitle', 'mode', 'status',
+    'submittedAt', 'score', 'correctCount', 'totalCount',
+  ]);
+  const status = requireLiteral(item.status, attemptStatuses);
+  const submittedAt = requireNullableString(item.submittedAt);
+  const score = item.score === null ? null : requireNumber(item.score);
+  const correctCount = item.correctCount === null ? null : requireInteger(item.correctCount);
+  if (
+    (status === 'SUBMITTED' && (submittedAt === null || score === null || correctCount === null)) ||
+    (status !== 'SUBMITTED' && (submittedAt !== null || score !== null || correctCount !== null))
+  ) {
+    throw new CbtContractError('CBT_HISTORY_STATUS_INVALID');
+  }
+  return {
+    attemptId: requirePositiveCbtId(item.attemptId, 'attemptId'),
+    sourceType: requireLiteral(item.sourceType, attemptSourceTypes),
+    examName: requireString(item.examName),
+    paperTitle: requireString(item.paperTitle),
+    mode: requireLiteral(item.mode, attemptModes),
+    status,
+    submittedAt,
+    score,
+    correctCount,
+    totalCount: requireInteger(item.totalCount),
+  };
+}
+
+export function parseAttemptHistoryPage(value: unknown): CursorPage<AttemptHistoryItem> {
+  return parseCursorPage(value, parseAttemptHistoryItem);
+}
+
+export function parseWrongAnswerRow(value: unknown): WrongAnswerRow {
+  const row = requireRecord(value);
+  requireExactKeys(row, [
+    'questionId', 'currentQuestionRevisionId', 'status', 'wrongCount', 'lastWrongAt',
+    'subjectName', 'bodyPreview', 'correctedSinceLastWrong',
+  ]);
+  return {
+    questionId: requirePositiveCbtId(row.questionId, 'questionId'),
+    currentQuestionRevisionId: requirePositiveCbtId(
+      row.currentQuestionRevisionId,
+      'currentQuestionRevisionId',
+    ),
+    status: requireLiteral(row.status, wrongAnswerStatuses),
+    wrongCount: requirePositiveCbtId(row.wrongCount, 'wrongCount'),
+    lastWrongAt: requireString(row.lastWrongAt),
+    subjectName: requireString(row.subjectName),
+    bodyPreview: requireString(row.bodyPreview),
+    correctedSinceLastWrong: requireBoolean(row.correctedSinceLastWrong),
+  };
+}
+
+export function parseWrongAnswerPage(value: unknown): CursorPage<WrongAnswerRow> {
+  return parseCursorPage(value, parseWrongAnswerRow);
+}
+
+export function parseWrongRetryCreated(value: unknown): WrongRetryCreated {
+  const created = requireRecord(value);
+  requireExactKeys(created, ['attemptId', 'includedCount', 'excludedCount']);
+  return {
+    attemptId: requirePositiveCbtId(created.attemptId, 'attemptId'),
+    includedCount: requireInteger(created.includedCount),
+    excludedCount: requireInteger(created.excludedCount),
   };
 }

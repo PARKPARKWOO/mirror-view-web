@@ -3,6 +3,8 @@ import {
   CbtContractError,
   type AttemptCreated,
   type AttemptMode,
+  type AttemptStatus,
+  type AttemptHistoryItem,
   type AttemptResult,
   type AttemptView,
   type CursorPage,
@@ -14,6 +16,10 @@ import {
   type PracticeFeedback,
   type QuestionPreview,
   type SavedAnswer,
+  type WrongAnswerRow,
+  type WrongAnswerStatus,
+  type WrongRetryCreated,
+  parseAttemptHistoryPage,
   parseAttemptCreated,
   parseAttemptResult,
   parseAttemptView,
@@ -24,6 +30,9 @@ import {
   parsePracticeFeedback,
   parseQuestionPreviewPage,
   parseSavedAnswer,
+  parseWrongAnswerPage,
+  parseWrongAnswerRow,
+  parseWrongRetryCreated,
 } from './contracts';
 import { requirePositiveCbtId } from './cbtId';
 
@@ -47,6 +56,19 @@ export interface QuestionPreviewFilters {
   subjectId?: number;
   year?: number;
   paperId?: number;
+  cursor?: string;
+  size?: number;
+}
+
+export interface AttemptHistoryFilters {
+  mode?: AttemptMode;
+  status?: AttemptStatus;
+  cursor?: string;
+  size?: number;
+}
+
+export interface WrongAnswerFilters {
+  status?: WrongAnswerStatus;
   cursor?: string;
   size?: number;
 }
@@ -82,6 +104,18 @@ function optionalId(value: number | undefined, field: string): number | undefine
   return value === undefined ? undefined : requirePositiveCbtId(value, field);
 }
 
+function requireEnum<T extends string>(value: T | undefined, allowed: readonly T[]): T | undefined {
+  if (value !== undefined && !allowed.includes(value)) throw new CbtContractError();
+  return value;
+}
+
+function requireQuestionIds(questionIds: readonly number[]): number[] {
+  if (questionIds.length < 1 || questionIds.length > 200) throw new CbtContractError();
+  const safe = questionIds.map((id) => requirePositiveCbtId(id, 'questionId'));
+  if (new Set(safe).size !== safe.length) throw new CbtContractError();
+  return safe;
+}
+
 async function requestAndParse<T, TBody = unknown>(
   config: HttpRequestConfig<TBody>,
   parse: (value: unknown) => T,
@@ -91,6 +125,75 @@ async function requestAndParse<T, TBody = unknown>(
 }
 
 export const cbtApi = {
+  async listMyAttempts(
+    filters: AttemptHistoryFilters,
+    signal?: AbortSignal,
+  ): Promise<CursorPage<AttemptHistoryItem>> {
+    return requestAndParse(
+      {
+        method: 'GET',
+        url: '/api/v1/cbt/me/attempts',
+        authMode: 'REQUIRED',
+        params: {
+          mode: requireEnum(filters.mode, ['EXAM', 'PRACTICE']),
+          status: requireEnum(filters.status, ['IN_PROGRESS', 'SUBMITTED', 'ABANDONED']),
+          cursor: filters.cursor,
+          size: requireSize(filters.size),
+        },
+        signal,
+      },
+      parseAttemptHistoryPage,
+    );
+  },
+
+  async listWrongAnswers(
+    filters: WrongAnswerFilters,
+    signal?: AbortSignal,
+  ): Promise<CursorPage<WrongAnswerRow>> {
+    return requestAndParse(
+      {
+        method: 'GET',
+        url: '/api/v1/cbt/me/wrong-answers',
+        authMode: 'REQUIRED',
+        params: {
+          status: requireEnum(filters.status, ['ACTIVE', 'RESOLVED']),
+          cursor: filters.cursor,
+          size: requireSize(filters.size),
+        },
+        signal,
+      },
+      parseWrongAnswerPage,
+    );
+  },
+
+  async resolveWrongAnswer(questionId: number): Promise<WrongAnswerRow> {
+    const safeId = requirePositiveCbtId(questionId, 'questionId');
+    return requestAndParse(
+      {
+        method: 'POST',
+        url: `/api/v1/cbt/me/wrong-answers/${safeId}/resolve`,
+        authMode: 'REQUIRED',
+      },
+      parseWrongAnswerRow,
+    );
+  },
+
+  async createWrongRetry(
+    questionIds: readonly number[],
+    idempotencyKey: string,
+  ): Promise<WrongRetryCreated> {
+    return requestAndParse(
+      {
+        method: 'POST',
+        url: '/api/v1/cbt/me/wrong-answers/retry-attempt',
+        authMode: 'REQUIRED',
+        data: { questionIds: requireQuestionIds(questionIds) },
+        idempotencyKey,
+      },
+      parseWrongRetryCreated,
+    );
+  },
+
   async listExams(filters: ExamFilters, signal?: AbortSignal): Promise<CursorPage<ExamSummary>> {
     return requestAndParse(
       {

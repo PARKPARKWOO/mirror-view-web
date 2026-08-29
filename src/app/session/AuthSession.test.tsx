@@ -10,7 +10,9 @@ import { platformAuthContract } from '../config/platformAuthContract';
 import { appRoutes } from '../router';
 import {
   attemptClaimContract,
+  attemptHistoryContract,
   attemptResultContract,
+  wrongAnswerContract,
 } from '../../test/fixtures/cbtFixtures';
 import { cbtApi } from '../../features/cbt/api/cbtApi';
 import {
@@ -518,6 +520,16 @@ describe('AuthSessionProvider', () => {
 });
 
 describe('Kakao login boundary', () => {
+  function installAccountDestinationHandlers(): void {
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/me/attempts`, () =>
+        HttpResponse.json(attemptHistoryContract),
+      ),
+      http.get(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers`, () =>
+        HttpResponse.json(wrongAnswerContract),
+      ),
+    );
+  }
   it('renderAppAt supplies a deterministic anonymous /users/me fixture by default', async () => {
     renderAppAt('/login');
 
@@ -629,6 +641,7 @@ describe('Kakao login boundary', () => {
     expect(screen.queryByText(/네이버/i)).not.toBeInTheDocument();
 
     cleanup();
+    installAccountDestinationHandlers();
     loginReturnStore.save('/cbt/history?mode=EXAM');
     const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
     await waitForRouterIdle(router);
@@ -638,10 +651,12 @@ describe('Kakao login boundary', () => {
       ),
     );
     expect(window.sessionStorage.getItem(LOGIN_RETURN_STORAGE_KEY)).toBeNull();
+    expect(await screen.findByRole('heading', { name: '응시 기록' })).toBeVisible();
   });
 
   it('restores the callback destination after an actual /users/me cookie-session check', async () => {
     let meRequests = 0;
+    installAccountDestinationHandlers();
     loginReturnStore.save('/cbt/history?mode=PRACTICE');
     server.use(
       http.get(`${API_BASE_URL}/api/v1/users/me`, () => {
@@ -664,10 +679,12 @@ describe('Kakao login boundary', () => {
       ),
     );
     expect(meRequests).toBe(1);
+    expect(await screen.findByRole('heading', { name: '응시 기록' })).toBeVisible();
   });
 
   it('restores the same callback destination during StrictMode effect replay', async () => {
     loginReturnStore.save('/cbt/history?mode=EXAM');
+    installAccountDestinationHandlers();
     server.use(
       http.get(`${API_BASE_URL}/api/v1/users/me`, () =>
         HttpResponse.json({
@@ -692,10 +709,12 @@ describe('Kakao login boundary', () => {
         '/cbt/history?mode=EXAM',
       ),
     );
+    expect(await screen.findByRole('heading', { name: '응시 기록' })).toBeVisible();
   });
 
   it('restores the same already-authenticated login destination during StrictMode render replay', async () => {
     loginReturnStore.save('/cbt/wrong-answers?filter=open');
+    installAccountDestinationHandlers();
     server.use(
       http.get(`${API_BASE_URL}/api/v1/users/me`, () =>
         HttpResponse.json({
@@ -720,6 +739,7 @@ describe('Kakao login boundary', () => {
         '/cbt/wrong-answers?filter=open',
       ),
     );
+    expect(await screen.findByRole('heading', { name: '오답 노트' })).toBeVisible();
   });
 });
 

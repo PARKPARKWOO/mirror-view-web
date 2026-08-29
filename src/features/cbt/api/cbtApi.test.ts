@@ -235,6 +235,78 @@ describe('cbtApi catalog contracts', () => {
   });
 });
 
+describe('cbtApi account learning contracts', () => {
+  it('parses copied history and wrong-answer fixtures and serializes exact filters', async () => {
+    const urls: URL[] = [];
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/me/attempts`, ({ request }) => {
+        urls.push(new URL(request.url));
+        return HttpResponse.json(attemptHistoryContract);
+      }),
+      http.get(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers`, ({ request }) => {
+        urls.push(new URL(request.url));
+        return HttpResponse.json(wrongAnswerContract);
+      }),
+    );
+
+    await expect(cbtApi.listMyAttempts({ mode: 'EXAM', status: 'ABANDONED', cursor: 'NDE', size: 20 }))
+      .resolves.toEqual(attemptHistoryContract.data);
+    await expect(cbtApi.listWrongAnswers({ status: 'ACTIVE', cursor: 'NTE', size: 30 }))
+      .resolves.toEqual(wrongAnswerContract.data);
+    expect(Array.from(urls[0]!.searchParams.entries())).toEqual([
+      ['mode', 'EXAM'], ['status', 'ABANDONED'], ['cursor', 'NDE'], ['size', '20'],
+    ]);
+    expect(Array.from(urls[1]!.searchParams.entries())).toEqual([
+      ['status', 'ACTIVE'], ['cursor', 'NTE'], ['size', '30'],
+    ]);
+  });
+
+  it('enforces history nullability, enums, page sizes, and exact response keys', async () => {
+    await expect(cbtApi.listMyAttempts({ size: 0 })).rejects.toThrow(CbtContractError);
+    await expect(cbtApi.listWrongAnswers({ size: 101 })).rejects.toThrow(CbtContractError);
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/me/attempts`, () => HttpResponse.json({
+        success: true,
+        data: { items: [{ ...attemptHistoryContract.data.items[0], status: 'SUBMITTED' }], nextCursor: null },
+      })),
+    );
+    await expect(cbtApi.listMyAttempts({})).rejects.toThrow(CbtContractError);
+  });
+
+  it('resolves with zero body and adopts the exact server row', async () => {
+    let request: Request | undefined;
+    const resolved = { ...wrongAnswerContract.data.items[0], status: 'RESOLVED' as const };
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers/501/resolve`, ({ request: next }) => {
+        request = next.clone();
+        return HttpResponse.json({ success: true, data: resolved });
+      }),
+    );
+
+    await expect(cbtApi.resolveWrongAnswer(501)).resolves.toEqual(resolved);
+    expect(await request!.text()).toBe('');
+    await expect(cbtApi.resolveWrongAnswer(0)).rejects.toThrow();
+  });
+
+  it('sends exact ordered unique retry IDs and parses the flat copied response', async () => {
+    let request: Request | undefined;
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers/retry-attempt`, ({ request: next }) => {
+        request = next.clone();
+        return HttpResponse.json(wrongRetryContract);
+      }),
+    );
+
+    await expect(cbtApi.createWrongRetry([502, 501], 'retry-key')).resolves.toEqual(wrongRetryContract.data);
+    expect(await request!.json()).toEqual({ questionIds: [502, 501] });
+    expect(request!.headers.get('Idempotency-Key')).toBe('retry-key');
+    await expect(cbtApi.createWrongRetry([], 'key')).rejects.toThrow(CbtContractError);
+    await expect(cbtApi.createWrongRetry([501, 501], 'key')).rejects.toThrow(CbtContractError);
+    await expect(cbtApi.createWrongRetry(Array.from({ length: 201 }, (_, index) => index + 1), 'key'))
+      .rejects.toThrow(CbtContractError);
+  });
+});
+
 describe('cbtApi attempt contracts and headers', () => {
   it('creates exactly one WEB attempt without an installation or guest header', async () => {
     let capturedBody: unknown;
