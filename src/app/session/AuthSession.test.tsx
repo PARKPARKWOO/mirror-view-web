@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, delay, http } from 'msw';
 import { StrictMode, useState } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
@@ -8,6 +8,17 @@ import { ApiError } from '../api/apiError';
 import { httpRequest } from '../api/httpClient';
 import { platformAuthContract } from '../config/platformAuthContract';
 import { appRoutes } from '../router';
+import {
+  attemptClaimContract,
+  attemptResultContract,
+} from '../../test/fixtures/cbtFixtures';
+import { cbtApi } from '../../features/cbt/api/cbtApi';
+import {
+  parseAttemptResult,
+  type AttemptResult,
+} from '../../features/cbt/api/contracts';
+import { guestSecretStore } from '../../features/cbt/session/guestSecretStore';
+import { pendingClaimStore } from '../../features/cbt/session/pendingClaimStore';
 import { AuthSessionProvider, useAuthSession } from './AuthSession';
 import { LoginPage } from './LoginPage';
 import { RequireUser } from './RequireUser';
@@ -20,6 +31,10 @@ import { renderAppAt, testServer as server, waitForRouterIdle } from '../../test
 
 const API_BASE_URL = 'http://localhost:10000';
 const AUTH_BASE_URL = 'http://localhost:8081';
+const CLAIM_URL = `${API_BASE_URL}/api/v1/cbt/attempts/41/claim`;
+const RESULT_URL = `${API_BASE_URL}/api/v1/cbt/attempts/41/result`;
+const IDEMPOTENCY_STORAGE_KEY = 'mirror-view.cbt.idempotency.v1';
+const claimedResult = parseAttemptResult(attemptClaimContract.data);
 
 afterEach(() => {
   cleanup();
@@ -103,6 +118,36 @@ function RefreshButton() {
       <span data-testid="refresh-status">{completed ? '새로고침 완료' : '새로고침 전'}</span>
     </>
   );
+}
+
+function SessionIdentityControl() {
+  const { refreshSession, user } = useAuthSession();
+
+  return (
+    <aside>
+      <span data-testid="callback-session-id">{user?.id ?? 'none'}</span>
+      <button type="button" onClick={() => void refreshSession()}>
+        콜백 세션 교체
+      </button>
+    </aside>
+  );
+}
+
+function readClaimOperationKey(attemptId = 41): string | undefined {
+  const raw = window.sessionStorage.getItem(IDEMPOTENCY_STORAGE_KEY);
+  if (raw === null) return undefined;
+  const parsed = JSON.parse(raw) as Record<string, string>;
+  return parsed[`attempt:claim:${attemptId}`];
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, reject, resolve };
 }
 
 describe('AuthSessionProvider', () => {
@@ -669,5 +714,247 @@ describe('Kakao login boundary', () => {
         '/cbt/wrong-answers?filter=open',
       ),
     );
+  });
+});
+
+describe('authenticated guest-attempt claim callback', () => {
+  function seedPendingClaim(token: string | null = 'callback-attempt-secret'): void {
+    if (token !== null) {
+      guestSecretStore.putAttempt(41, token, '2099-08-12T00:00:00Z');
+    }
+    pendingClaimStore.set({ attemptId: 41, returnTo: '/cbt/attempts/41/result' });
+    loginReturnStore.save('/cbt/attempts/41/result');
+    server.use(
+      http.get(RESULT_URL, () => HttpResponse.json(attemptResultContract)),
+    );
+  }
+
+  it('runs one StrictMode claim with the exact token and operation key, then cleans before replace navigation', async () => {
+    const requests: Request[] = [];
+    const consoleLog = vi.spyOn(console, 'log');
+    const consoleError = vi.spyOn(console, 'error');
+    seedPendingClaim('strict-callback-secret');
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/users/me`, () =>
+        HttpResponse.json({
+          success: true,
+          data: { id: 'strict-claim-user', nickname: '클레임 사용자' },
+        }),
+      ),
+      http.post(CLAIM_URL, ({ request }) => {
+        requests.push(request.clone());
+        return HttpResponse.json(attemptClaimContract);
+      }),
+    );
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/login/callback'] });
+
+    render(
+      <StrictMode>
+        <AuthSessionProvider>
+          <RouterProvider router={router} />
+        </AuthSessionProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get('X-CBT-Attempt-Token')).toBe('strict-callback-secret');
+    expect(requests[0].headers.get('Idempotency-Key')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(requests[0].headers.get('Authorization')).toBeNull();
+    expect(requests[0].headers.get('X-CBT-Printable-Token')).toBeNull();
+    expect(requests[0].headers.get('X-CBT-Installation-Id')).toBeNull();
+    expect(requests[0].url).not.toContain('strict-callback-secret');
+    expect(await requests[0].text()).toBe('');
+    expect(guestSecretStore.getAttempt(41)).toBeNull();
+    expect(pendingClaimStore.get()).toBeNull();
+    expect(readClaimOperationKey()).toBeUndefined();
+    expect(consoleLog).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('uses a null-token same-owner replay without an attempt-token header', async () => {
+    const requests: Request[] = [];
+    seedPendingClaim(null);
+    server.use(
+      http.post(CLAIM_URL, ({ request }) => {
+        requests.push(request.clone());
+        return HttpResponse.json(attemptClaimContract);
+      }),
+    );
+
+    const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get('X-CBT-Attempt-Token')).toBeNull();
+    expect(requests[0].headers.get('Idempotency-Key')).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(pendingClaimStore.get()).toBeNull();
+    expect(readClaimOperationKey()).toBeUndefined();
+  });
+
+  it.each([
+    [
+      409,
+      'CBT_ATTEMPT_CLAIM_CONFLICT',
+      '이 응시는 다른 계정에 이미 저장되어 내 기록으로 가져올 수 없습니다.',
+    ],
+    [
+      410,
+      'CBT_ATTEMPT_EXPIRED',
+      '응시 보관 기간이 지나 내 기록으로 저장할 수 없습니다.',
+    ],
+  ] as const)(
+    'shows and cleans the exact terminal %s claim state',
+    async (status, code, message) => {
+      seedPendingClaim(`terminal-secret-${status}`);
+      vi.spyOn(cbtApi, 'claimAttempt').mockRejectedValue(
+        new ApiError(status, code, `raw-${code}-message`),
+      );
+
+      renderAppAt('/login/callback', { session: 'authenticated' });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(document.body).not.toHaveTextContent(`raw-${code}-message`);
+      expect(guestSecretStore.getAttempt(41)).toBeNull();
+      expect(pendingClaimStore.get()).toBeNull();
+      expect(readClaimOperationKey()).toBeUndefined();
+    },
+  );
+
+  it('retains pending data and the same key across a transient retry without another login', async () => {
+    seedPendingClaim('transient-retry-secret');
+    const claimAttempt = vi
+      .spyOn(cbtApi, 'claimAttempt')
+      .mockRejectedValueOnce(
+        new ApiError(503, 'CBT_CLAIM_UPSTREAM_UNAVAILABLE', 'raw transient response'),
+      )
+      .mockResolvedValueOnce(claimedResult);
+
+    const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
+
+    const retry = await screen.findByRole('button', { name: '내 기록 저장 다시 시도' });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '내 기록으로 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    );
+    expect(document.body).not.toHaveTextContent('raw transient response');
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('transient-retry-secret');
+    expect(pendingClaimStore.get()).toEqual({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result',
+    });
+    const retainedKey = readClaimOperationKey();
+    expect(retainedKey).toBe(claimAttempt.mock.calls[0][2]);
+
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(claimAttempt).toHaveBeenCalledTimes(2);
+    expect(claimAttempt.mock.calls[1][2]).toBe(claimAttempt.mock.calls[0][2]);
+    expect(guestSecretStore.getAttempt(41)).toBeNull();
+    expect(pendingClaimStore.get()).toBeNull();
+    expect(readClaimOperationKey()).toBeUndefined();
+  });
+
+  it('does not delete or navigate when a newer pending record and secret replace the operation snapshot', async () => {
+    const response = createDeferred<AttemptResult>();
+    seedPendingClaim('old-operation-secret');
+    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt').mockReturnValue(response.promise);
+    const { router } = renderAppAt('/login/callback', { session: 'authenticated' });
+
+    await waitFor(() => expect(claimAttempt).toHaveBeenCalledTimes(1));
+    const operationKey = readClaimOperationKey();
+    guestSecretStore.putAttempt(41, 'newer-operation-secret', '2099-08-13T00:00:00Z');
+    pendingClaimStore.set({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result?operation=newer',
+    });
+    await act(async () => {
+      response.resolve(claimedResult);
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+
+    expect(router.state.location.pathname).toBe('/login/callback');
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('newer-operation-secret');
+    expect(pendingClaimStore.get()).toEqual({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result?operation=newer',
+    });
+    expect(readClaimOperationKey()).toBe(operationKey);
+  });
+
+  it('keeps exact claim data when the callback unmounts before a late success', async () => {
+    const response = createDeferred<AttemptResult>();
+    seedPendingClaim('unmount-late-secret');
+    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt').mockReturnValue(response.promise);
+    const view = renderAppAt('/login/callback', { session: 'authenticated' });
+
+    await waitFor(() => expect(claimAttempt).toHaveBeenCalledTimes(1));
+    const operationKey = readClaimOperationKey();
+    view.unmount();
+    await act(async () => {
+      response.resolve(claimedResult);
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+
+    expect(view.router.state.location.pathname).toBe('/login/callback');
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('unmount-late-secret');
+    expect(pendingClaimStore.get()).toEqual({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result',
+    });
+    expect(readClaimOperationKey()).toBe(operationKey);
+  });
+
+  it('ignores a late claim completion after the authenticated account identity changes', async () => {
+    const response = createDeferred<AttemptResult>();
+    let sessionRequests = 0;
+    seedPendingClaim('identity-late-secret');
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/users/me`, () => {
+        sessionRequests += 1;
+        return HttpResponse.json({
+          success: true,
+          data: {
+            id: sessionRequests === 1 ? 'claim-user-a' : 'claim-user-b',
+            nickname: sessionRequests === 1 ? '사용자 A' : '사용자 B',
+          },
+        });
+      }),
+    );
+    const claimAttempt = vi.spyOn(cbtApi, 'claimAttempt').mockReturnValue(response.promise);
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/login/callback'] });
+    render(
+      <AuthSessionProvider>
+        <RouterProvider router={router} />
+        <SessionIdentityControl />
+      </AuthSessionProvider>,
+    );
+
+    await waitFor(() => expect(claimAttempt).toHaveBeenCalledTimes(1));
+    const operationKey = readClaimOperationKey();
+    expect(screen.getByTestId('callback-session-id')).toHaveTextContent('claim-user-a');
+    fireEvent.click(screen.getByRole('button', { name: '콜백 세션 교체' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('callback-session-id')).toHaveTextContent('claim-user-b'),
+    );
+    await act(async () => {
+      response.resolve(claimedResult);
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+
+    expect(router.state.location.pathname).toBe('/login/callback');
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('identity-late-secret');
+    expect(pendingClaimStore.get()).toEqual({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result',
+    });
+    expect(readClaimOperationKey()).toBe(operationKey);
   });
 });

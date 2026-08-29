@@ -146,11 +146,31 @@ describe('pendingClaimStore', () => {
   it.each([
     'https://evil.example/steal',
     '//evil.example/steal',
+    '/\\evil.example/steal',
+    '/cbt/attempts/41/result\u0000',
+    '/login/callback',
+    '/cbt/login',
+    '/cbt/history',
     '/cbt-evil/steal',
     '/cbt/%2e%2e//evil.example/steal',
+    '/cbt/attempts/42/result',
+    '/cbt/attempts/41',
+    '/cbt/attempts/41/result/extra',
   ])('rejects a non-CBT pending return route %s', (returnTo) => {
     expect(() => pendingClaimStore.set({ attemptId: 41, returnTo })).toThrow(
       'Pending claim return path is invalid',
     );
+  });
+
+  it('compare-and-removes only the exact pending claim snapshot', () => {
+    const first = { attemptId: 41, returnTo: '/cbt/attempts/41/result?source=first' };
+    const newer = { attemptId: 41, returnTo: '/cbt/attempts/41/result?source=newer' };
+    pendingClaimStore.set(first);
+    pendingClaimStore.set(newer);
+
+    expect(pendingClaimStore.removeIfMatches(first)).toBe(false);
+    expect(pendingClaimStore.get()).toEqual(newer);
+    expect(pendingClaimStore.removeIfMatches(newer)).toBe(true);
+    expect(pendingClaimStore.get()).toBeNull();
   });
 });

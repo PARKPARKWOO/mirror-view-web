@@ -2,6 +2,7 @@ import { requirePositiveCbtId } from '../api/cbtId';
 
 const PENDING_CLAIM_KEY = 'mirror-view.cbt.pending-claim.v1';
 const invalidReturnPath = /[\\\u0000-\u001f\u007f]/;
+const encodedInvalidReturnPath = /%(?:0[0-9a-f]|1[0-9a-f]|5c|7f)/i;
 
 export interface PendingClaim {
   attemptId: number;
@@ -12,10 +13,17 @@ export interface PendingClaimStore {
   set(value: PendingClaim): void;
   get(): PendingClaim | null;
   remove(): void;
+  removeIfMatches(value: PendingClaim): boolean;
 }
 
-function requireReturnPath(value: unknown): string {
-  if (typeof value !== 'string' || value.startsWith('//') || invalidReturnPath.test(value)) {
+function requireReturnPath(value: unknown, attemptId: number): string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    invalidReturnPath.test(value) ||
+    encodedInvalidReturnPath.test(value)
+  ) {
     throw new Error('Pending claim return path is invalid');
   }
 
@@ -24,9 +32,10 @@ function requireReturnPath(value: unknown): string {
     const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     if (
       parsed.origin !== window.location.origin ||
-      (parsed.pathname !== '/cbt' && !parsed.pathname.startsWith('/cbt/')) ||
+      parsed.pathname !== `/cbt/attempts/${attemptId}/result` ||
       normalized.startsWith('//') ||
-      invalidReturnPath.test(normalized)
+      invalidReturnPath.test(normalized) ||
+      encodedInvalidReturnPath.test(normalized)
     ) {
       throw new Error('Pending claim return path is invalid');
     }
@@ -38,9 +47,10 @@ function requireReturnPath(value: unknown): string {
 
 export const pendingClaimStore: PendingClaimStore = {
   set(value) {
+    const attemptId = requirePositiveCbtId(value.attemptId, 'attemptId');
     const pending = {
-      attemptId: requirePositiveCbtId(value.attemptId, 'attemptId'),
-      returnTo: requireReturnPath(value.returnTo),
+      attemptId,
+      returnTo: requireReturnPath(value.returnTo, attemptId),
     };
     window.sessionStorage.setItem(PENDING_CLAIM_KEY, JSON.stringify(pending));
   },
@@ -52,9 +62,10 @@ export const pendingClaimStore: PendingClaimStore = {
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
       const record = parsed as Record<string, unknown>;
       if (Object.keys(record).sort().join(',') !== 'attemptId,returnTo') throw new Error();
+      const attemptId = requirePositiveCbtId(record.attemptId, 'attemptId');
       return {
-        attemptId: requirePositiveCbtId(record.attemptId, 'attemptId'),
-        returnTo: requireReturnPath(record.returnTo),
+        attemptId,
+        returnTo: requireReturnPath(record.returnTo, attemptId),
       };
     } catch {
       window.sessionStorage.removeItem(PENDING_CLAIM_KEY);
@@ -63,5 +74,22 @@ export const pendingClaimStore: PendingClaimStore = {
   },
   remove() {
     window.sessionStorage.removeItem(PENDING_CLAIM_KEY);
+  },
+  removeIfMatches(value) {
+    const attemptId = requirePositiveCbtId(value.attemptId, 'attemptId');
+    const expected = {
+      attemptId,
+      returnTo: requireReturnPath(value.returnTo, attemptId),
+    };
+    const current = this.get();
+    if (
+      current === null ||
+      current.attemptId !== expected.attemptId ||
+      current.returnTo !== expected.returnTo
+    ) {
+      return false;
+    }
+    window.sessionStorage.removeItem(PENDING_CLAIM_KEY);
+    return true;
   },
 };

@@ -68,6 +68,14 @@ export const appRoutes: RouteObject[] = [
           return { Component: AttemptPage };
         },
       },
+      {
+        path: 'attempts/:attemptId/result',
+        lazy: async () => {
+          const { ResultPage } = await import('../features/cbt/result/ResultPage');
+
+          return { Component: ResultPage };
+        },
+      },
     ],
   },
   {
