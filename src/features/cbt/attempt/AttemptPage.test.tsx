@@ -631,6 +631,56 @@ describe('manual and deadline submission', () => {
     unsubscribe();
   });
 
+  it('recovers from an attempt-global terminal save without waiting for another lane', async () => {
+    vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
+    const terminalSave = createDeferred<SavedAnswer>();
+    const blockedSave = createDeferred<SavedAnswer>();
+    vi.mocked(cbtApi.saveAnswer).mockImplementation((_id, qid) =>
+      qid === 91 ? terminalSave.promise : blockedSave.promise,
+    );
+    vi.mocked(cbtApi.submitAttempt).mockRejectedValue(
+      new ApiError(409, 'CBT_ATTEMPT_STATE_INVALID', 'already terminal'),
+    );
+    vi.spyOn(cbtApi, 'getResult').mockResolvedValue(resultFixture());
+
+    const { router } = renderAttempt();
+    let resultNavigationCount = 0;
+    const unsubscribe = router.subscribe((state) => {
+      if (state.location.pathname === '/cbt/attempts/41/result') {
+        resultNavigationCount += 1;
+      }
+    });
+    await waitForExamPlayer();
+
+    fireEvent.click(screen.getByRole('radio', { name: '2. Beta' }));
+    fireEvent.click(screen.getByRole('button', { name: '2번 문항으로 이동' }));
+    fireEvent.click(screen.getByRole('radio', { name: '2. Delta' }));
+    await waitFor(() => expect(cbtApi.saveAnswer).toHaveBeenCalledTimes(2));
+    openSubmitDialog();
+    confirmSubmit();
+
+    await act(async () => {
+      terminalSave.reject(
+        new ApiError(409, 'CBT_ATTEMPT_STATE_INVALID', 'deadline submitted globally'),
+      );
+    });
+
+    await waitFor(() => expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(cbtApi.getResult).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'));
+    expect(resultNavigationCount).toBe(1);
+
+    await act(async () => {
+      blockedSave.reject(new ApiError(0, 'NETWORK_ERROR', 'late sibling failure'));
+      await blockedSave.promise.catch(() => undefined);
+    });
+    expect(cbtApi.submitAttempt).toHaveBeenCalledTimes(1);
+    expect(cbtApi.getResult).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe('/cbt/attempts/41/result');
+    expect(resultNavigationCount).toBe(1);
+    unsubscribe();
+  });
+
   it('recovers the stored result when a manual submit observes a terminal state', async () => {
     vi.mocked(cbtApi.getAttempt).mockResolvedValue(attemptFixture('EXAM'));
     vi.mocked(cbtApi.submitAttempt).mockRejectedValue(

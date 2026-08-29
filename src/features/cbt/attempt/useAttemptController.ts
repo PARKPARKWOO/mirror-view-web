@@ -341,11 +341,41 @@ export function useAttemptController(attemptId: number): AttemptController {
   const flushAllLanes = useCallback(async (): Promise<SaveLaneOutcome> => {
     const current = stateRef.current;
     if (current === null) return 'stopped';
-    const results = await Promise.all(
-      Object.keys(current.questions).map((qid) => flushLane(Number(qid))),
+    const flushes = Object.keys(current.questions).map((qid) =>
+      flushLane(Number(qid)),
     );
-    if (results.includes('attempt-terminal')) return 'attempt-terminal';
-    return results.every((result) => result === 'ready') ? 'ready' : 'retry-needed';
+    if (flushes.length === 0) return 'ready';
+
+    return new Promise<SaveLaneOutcome>((resolve, reject) => {
+      let remaining = flushes.length;
+      let allReady = true;
+      let completed = false;
+
+      for (const flush of flushes) {
+        void flush.then(
+          (outcome) => {
+            if (completed) return;
+            if (outcome === 'attempt-terminal') {
+              completed = true;
+              resolve('attempt-terminal');
+              return;
+            }
+
+            if (outcome !== 'ready') allReady = false;
+            remaining -= 1;
+            if (remaining === 0) {
+              completed = true;
+              resolve(allReady ? 'ready' : 'retry-needed');
+            }
+          },
+          (error: unknown) => {
+            if (completed) return;
+            completed = true;
+            reject(error);
+          },
+        );
+      }
+    });
   }, [flushLane]);
 
   const submitAttempt = useCallback((): Promise<void> => {
