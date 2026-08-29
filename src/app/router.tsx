@@ -4,6 +4,13 @@ import { NotFoundPage } from './NotFoundPage';
 import { LoginCallbackPage } from './session/LoginCallbackPage';
 import { LoginPage } from './session/LoginPage';
 
+const cbtHydrateFallback = (
+  <main className="cbt-page" aria-labelledby="cbt-hydrate-title">
+    <h1 id="cbt-hydrate-title">Mirror-View CBT</h1>
+    <p role="status">페이지를 불러오는 중입니다.</p>
+  </main>
+);
+
 export const appRoutes: RouteObject[] = [
   {
     path: '/',
@@ -19,6 +26,7 @@ export const appRoutes: RouteObject[] = [
   },
   {
     path: '/cbt',
+    hydrateFallbackElement: cbtHydrateFallback,
     lazy: async () => {
       const { CbtLayout } = await import('../features/cbt/shell/CbtLayout');
       const { CbtRouteError } = await import('../features/cbt/shell/CbtRouteError');
@@ -32,6 +40,24 @@ export const appRoutes: RouteObject[] = [
           const { CatalogPage } = await import('../features/cbt/catalog/CatalogPage');
 
           return { Component: CatalogPage };
+        },
+      },
+      {
+        path: 'exams/:examSlug',
+        lazy: async () => {
+          const { ExamDetailPage } = await import(
+            '../features/cbt/catalog/ExamDetailPage'
+          );
+
+          return { Component: ExamDetailPage };
+        },
+      },
+      {
+        path: 'papers/:paperId',
+        lazy: async () => {
+          const { PaperDetailPage } = await import('../features/cbt/paper/PaperDetailPage');
+
+          return { Component: PaperDetailPage };
         },
       },
     ],
