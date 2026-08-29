@@ -10,6 +10,7 @@ import { useAuthSession, type AuthSessionStatus } from '../../../app/session/Aut
 import { cbtApi } from '../api/cbtApi';
 import { CbtContractError, type AttemptCreated, type AttemptMode } from '../api/contracts';
 import { CbtRouteIdError, requirePositiveCbtId } from '../api/cbtId';
+import { isCanonicalUtcInstant } from '../api/isoInstant';
 import { guestSecretStore } from '../session/guestSecretStore';
 
 export interface StartAttemptRequest {
@@ -47,10 +48,6 @@ const terminalError: AttemptErrorState = {
   retryable: false,
 };
 
-function isValidExpiration(value: string | null): value is string {
-  return value !== null && Number.isFinite(Date.parse(value));
-}
-
 function isTerminalCreateError(error: unknown): boolean {
   return (
     error instanceof AttemptInvariantError ||
@@ -87,7 +84,7 @@ function persistGuestAttempt(
     sessionStatus !== 'anonymous' ||
     created.guestToken === null ||
     created.guestToken.length === 0 ||
-    !isValidExpiration(created.expiresAt)
+    !isCanonicalUtcInstant(created.expiresAt)
   ) {
     throw new AttemptInvariantError();
   }

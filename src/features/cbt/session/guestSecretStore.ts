@@ -1,5 +1,6 @@
 import type { ISO8601 } from '../api/contracts';
 import { requirePositiveCbtId } from '../api/cbtId';
+import { isCanonicalUtcInstant } from '../api/isoInstant';
 
 const ATTEMPT_KEY = 'mirror-view.cbt.attempt-secrets.v1';
 const PRINTABLE_KEY = 'mirror-view.cbt.printable-secrets.v1';
@@ -22,7 +23,7 @@ export interface GuestSecretStore {
 type StoredGuestSecrets = Record<string, StoredGuestSecret>;
 
 function validExpiration(value: unknown): value is ISO8601 {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+  return isCanonicalUtcInstant(value);
 }
 
 function writeSecrets(storageKey: string, secrets: StoredGuestSecrets): void {

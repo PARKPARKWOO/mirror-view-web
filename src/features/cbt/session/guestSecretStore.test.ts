@@ -30,6 +30,39 @@ describe('guestSecretStore', () => {
     expect(window.sessionStorage.getItem(PRINTABLE_KEY)).not.toContain('attempt-secret');
   });
 
+  it.each([
+    '2026-08-12T00:00:00Z',
+    '2024-02-29T23:59:59.1Z',
+    '2000-02-29T23:59:59.123456789Z',
+  ])('accepts the canonical UTC instant %s without changing it', (expiresAt) => {
+    guestSecretStore.putAttempt(41, 'attempt-secret', expiresAt);
+
+    expect(guestSecretStore.getAttempt(41)?.expiresAt).toBe(expiresAt);
+  });
+
+  it.each([
+    '0',
+    '2026-00-01T00:00:00Z',
+    '2026-13-01T00:00:00Z',
+    '2026-01-00T00:00:00Z',
+    '2026-04-31T00:00:00Z',
+    '2026-02-29T00:00:00Z',
+    '1900-02-29T00:00:00Z',
+    '2026-01-01T24:00:00Z',
+    '2026-01-01T00:60:00Z',
+    '2026-01-01T00:00:60Z',
+    '2026-01-01T00:00:00.Z',
+    '2026-01-01T00:00:00.1234567890Z',
+    '2026-01-01T00:00:00+00:00',
+  ])('rejects the non-canonical or impossible expiry %s before storage', (expiresAt) => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    expect(() => guestSecretStore.putAttempt(41, 'attempt-secret', expiresAt)).toThrow(
+      'Guest secret is invalid',
+    );
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
   it('removes one resource secret without touching another resource', () => {
     guestSecretStore.putAttempt(41, 'first', '2026-08-02T00:00:00Z');
     guestSecretStore.putAttempt(42, 'second', '2026-08-02T00:00:00Z');

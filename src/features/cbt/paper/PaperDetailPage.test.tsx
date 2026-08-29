@@ -486,6 +486,8 @@ describe('safe attempt creation', () => {
   it.each([
     ['a null guest expiry', { expiresAt: null }],
     ['an invalid guest expiry', { expiresAt: 'not-an-expiry' }],
+    ['a numeric-looking guest expiry', { expiresAt: '0' }],
+    ['an impossible calendar guest expiry', { expiresAt: '2026-02-31T00:00:00Z' }],
     ['a string attempt id', { attemptId: '41' }],
     ['an unsafe attempt id', { attemptId: 9_007_199_254_740_992 }],
     ['an extra response field', { privateOwner: 'must-not-pass' }],
@@ -493,6 +495,7 @@ describe('safe attempt creation', () => {
     vi.spyOn(globalThis.crypto, 'randomUUID')
       .mockReturnValueOnce(FIRST_UUID)
       .mockReturnValueOnce(SECOND_UUID);
+    const consoleSpies = spyOnConsole();
     const putAttempt = vi.spyOn(guestSecretStore, 'putAttempt');
     const response = structuredClone(guestAttemptCreateContract) as {
       success: true;
@@ -511,6 +514,8 @@ describe('safe attempt creation', () => {
     expect(router.state.location.pathname).toBe('/start');
     expect(putAttempt).not.toHaveBeenCalled();
     expect(getOrCreateIdempotencyKey('attempt:create:101:PRACTICE')).toBe(SECOND_UUID);
+    expect(document.body.textContent).not.toContain(GUEST_TOKEN);
+    expectSecretAbsentFromConsole(consoleSpies, GUEST_TOKEN);
   });
 
   it('fails closed and clears the operation for an invalid API envelope', async () => {
