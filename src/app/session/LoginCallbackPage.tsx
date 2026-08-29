@@ -61,7 +61,7 @@ function terminalClaimState(error: unknown): 'conflict' | 'expired' | null {
 }
 
 function claimFailureKind(error: unknown): 'uncertain' | 'idempotency-conflict' | 'rejected' {
-  if (!(error instanceof ApiError)) return 'uncertain';
+  if (!(error instanceof ApiError)) return 'rejected';
   if (error.code === 'CBT_IDEMPOTENCY_CONFLICT') return 'idempotency-conflict';
   if (error.status === 0 || error.status === 408 || error.status >= 500) return 'uncertain';
   return 'rejected';

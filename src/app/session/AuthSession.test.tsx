@@ -28,6 +28,7 @@ import {
   sanitizeInternalReturnPath,
 } from './loginReturnStore';
 import { renderAppAt, testServer as server, waitForRouterIdle } from '../../test/render';
+import { server as cbtServer } from '../../test/msw/server';
 
 const API_BASE_URL = 'http://localhost:10000';
 const AUTH_BASE_URL = 'http://localhost:8081';
@@ -903,6 +904,29 @@ describe('authenticated guest-attempt claim callback', () => {
     expect(guestSecretStore.getAttempt(41)?.token).toBe('deterministic-fourxx-secret');
     expect(screen.queryByRole('button', { name: '내 기록 저장 다시 시도' })).toBeNull();
     expect(document.body).not.toHaveTextContent('raw invalid state');
+  });
+
+  it('clears the operation key and rejects a malformed successful claim contract', async () => {
+    seedPendingClaim('malformed-success-secret');
+    server.use(
+      http.post(CLAIM_URL, () => HttpResponse.json({ success: true, data: {} })),
+    );
+    cbtServer.use(
+      http.post(CLAIM_URL, () => HttpResponse.json({ success: true, data: {} })),
+    );
+
+    renderAppAt('/login/callback', { session: 'authenticated' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '현재 응시는 내 기록으로 저장할 수 없습니다.',
+    );
+    expect(readClaimOperationKey()).toBeUndefined();
+    expect(pendingClaimStore.get()).toEqual({
+      attemptId: 41,
+      returnTo: '/cbt/attempts/41/result',
+    });
+    expect(guestSecretStore.getAttempt(41)?.token).toBe('malformed-success-secret');
+    expect(screen.queryByRole('button', { name: '내 기록 저장 다시 시도' })).toBeNull();
   });
 
   it('does not delete or navigate when a newer pending record and secret replace the operation snapshot', async () => {
