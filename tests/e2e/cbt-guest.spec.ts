@@ -196,6 +196,16 @@ test('guest exam changes question two, submits once, and renders result', async 
   await page.getByRole('radio', { name: '시험 모드' }).check();
   await page.getByRole('button', { name: '선택한 모드로 시작' }).click();
   await expect(page).toHaveURL(/\/cbt\/attempts\/41$/);
+  const examReference = page.getByAltText('Reference diagram');
+  await expect(examReference).toBeVisible();
+  await expect.poll(() => state.count('controlled-asset')).toBe(1);
+  await expect
+    .poll(() =>
+      examReference.evaluate(
+        (image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
 
   await page.getByRole('button', { name: '2번 문항으로 이동' }).click();
   await expect(page.getByRole('radio', { name: '2. Delta' })).toBeChecked();
@@ -257,6 +267,16 @@ test('guest exam deadline automatically submits exactly once', async ({ page }) 
   await page.goto(`/cbt/papers/${PAPER_ID}`);
   await page.getByRole('radio', { name: '시험 모드' }).check();
   await page.getByRole('button', { name: '선택한 모드로 시작' }).click();
+  const deadlineReference = page.getByAltText('Reference diagram');
+  await expect(deadlineReference).toBeVisible();
+  await expect.poll(() => state.count('controlled-asset')).toBe(1);
+  await expect
+    .poll(() =>
+      deadlineReference.evaluate(
+        (image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
   await expect(page.getByRole('timer', { name: '남은 시간' })).toHaveText(
     /00:00:0[12]/,
   );
