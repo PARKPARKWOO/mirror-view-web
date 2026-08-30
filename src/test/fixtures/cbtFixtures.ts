@@ -28,6 +28,7 @@ import userPrintableCreateContractJson from './contracts/printable-set-create-us
 import userSessionContractJson from './contracts/user-session-response.v1.json';
 import controlledAsset81ContractJson from './contracts/controlled-asset-81.v1.json';
 import wrongRetrySavedAnswerContractJson from './contracts/saved-answer-wrong-retry-response.v1.json';
+import practiceUnsavedAttemptDetailContractJson from './contracts/attempt-detail-practice-unsaved-response.v1.json';
 
 export const catalogExamsContract = catalogExamsContractJson;
 export const catalogExamDetailContract = catalogExamDetailContractJson;
@@ -59,3 +60,4 @@ export const userPrintableCreateContract = userPrintableCreateContractJson;
 export const userSessionContract = userSessionContractJson;
 export const controlledAsset81Contract = controlledAsset81ContractJson;
 export const wrongRetrySavedAnswerContract = wrongRetrySavedAnswerContractJson;
+export const practiceUnsavedAttemptDetailContract = practiceUnsavedAttemptDetailContractJson;

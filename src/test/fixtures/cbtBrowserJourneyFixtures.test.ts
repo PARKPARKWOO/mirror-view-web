@@ -20,8 +20,11 @@ import {
   crossExamQuestionPreviewContract,
   deadlineAttemptResultContract,
   examAttemptDetailContract,
+  practiceCheckContract,
   practiceAttemptCreateContract,
+  practiceUnsavedAttemptDetailContract,
   resolvedWrongAnswerContract,
+  savedAnswerContract,
   userPrintableCreateContract,
   userSessionContract,
   wrongRetryAttemptDetailContract,
@@ -36,6 +39,7 @@ const CONTROLLED_ASSET_BASE64 =
 
 const envelopes = [
   practiceAttemptCreateContract,
+  practiceUnsavedAttemptDetailContract,
   examAttemptDetailContract,
   deadlineAttemptResultContract,
   wrongRetryAttemptDetailContract,
@@ -67,6 +71,9 @@ describe('canonical CBT browser journey fixtures', () => {
 
   it('parses practice and exam attempt 41 with route-bound question and choice identities', () => {
     const created = parseAttemptCreated(practiceAttemptCreateContract.data);
+    const practice = parseAttemptView(practiceUnsavedAttemptDetailContract.data);
+    const saved = parseSavedAnswer(savedAnswerContract.data);
+    const checked = parsePracticeFeedback(practiceCheckContract.data);
     const exam = parseAttemptView(examAttemptDetailContract.data);
     const deadlineResult = parseAttemptResult(deadlineAttemptResultContract.data);
 
@@ -76,6 +83,35 @@ describe('canonical CBT browser journey fixtures', () => {
       deadlineAt: null,
       guestToken: 'guest-practice-token-v1',
     });
+    expect(practice).toMatchObject({
+      id: 41,
+      sourceType: 'PAPER',
+      mode: 'PRACTICE',
+      status: 'IN_PROGRESS',
+      deadlineAt: null,
+      totalCount: 2,
+    });
+    expect(practice.questions[0]).toMatchObject({
+      attemptQuestionId: 91,
+      selectedChoiceId: 71,
+      checked: true,
+    });
+    expect(practice.questions[1]).toMatchObject({
+      attemptQuestionId: 92,
+      questionRevisionId: 62,
+      selectedChoiceId: null,
+      checked: false,
+    });
+    expect(saved).toEqual({ attemptQuestionId: 92, selectedChoiceId: 73, answerState: 'SAVED' });
+    expect(checked).toMatchObject({
+      attemptQuestionId: 92,
+      outcome: 'INCORRECT',
+      correctChoiceId: 74,
+      attemptStatus: 'SUBMITTED',
+    });
+    expect(practice.questions[1]?.choices.map((choice) => choice.id)).toEqual([73, 74]);
+    expect(saved.attemptQuestionId).toBe(practice.questions[1]?.attemptQuestionId);
+    expect(checked.attemptQuestionId).toBe(practice.questions[1]?.attemptQuestionId);
     expect(exam).toMatchObject({
       id: 41,
       sourceType: 'PAPER',
