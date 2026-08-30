@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { ApiError } from '../../../app/api/apiError';
 import {
-  clearIdempotencyKeyIfMatches,
-  getOrCreateIdempotencyKey,
+  clearPreparedIdempotencyKeyIfMatches,
+  getOrCreatePreparedIdempotencyKey,
+  prepareIdempotencyOperation,
+  type PreparedIdempotencyOperation,
 } from '../../../app/api/idempotency';
 import { useAuthSession } from '../../../app/session/AuthSession';
 import { cbtApi } from '../api/cbtApi';
@@ -49,6 +51,7 @@ interface CreateOperation extends NormalizedOperationRequest {
   owner: OperationOwner;
   generation: number;
   name: string;
+  prepared: PreparedIdempotencyOperation | null;
   key: string | null;
   inFlight: boolean;
 }
@@ -59,6 +62,12 @@ interface PreviewPageState {
   nextCursor: string | null;
   failedCursor: string | null;
   replaceOnRetry: boolean;
+}
+
+interface RandomFilterDrafts {
+  subjectIds: string;
+  years: string;
+  rounds: string;
 }
 
 const initialPreviewPageState: PreviewPageState = {
@@ -109,9 +118,18 @@ function initialState(params: URLSearchParams): PrintableSetState {
   };
 }
 
+function randomFilterDrafts(builder: PrintableSetState): RandomFilterDrafts {
+  return {
+    subjectIds: builder.subjectIds.join(','),
+    years: builder.years.join(','),
+    rounds: builder.rounds.join(','),
+  };
+}
+
 function buildNormalizedRequest(
   builder: PrintableSetState,
   owner: OperationOwner,
+  drafts: RandomFilterDrafts,
 ): NormalizedOperationRequest {
   if (builder.type === 'WRONG') {
     if (!owner.startsWith('USER:')) {
@@ -136,12 +154,18 @@ function buildNormalizedRequest(
       options: builder.options,
     };
   } else if (builder.type === 'RANDOM') {
+    const subjectIds = parsePositiveIdList(drafts.subjectIds);
+    const years = parsePositiveIdList(drafts.years);
+    const rounds = parseRoundList(drafts.rounds);
+    if (subjectIds === null || years === null || rounds === null) {
+      throw new CbtContractError('CBT_PRINTABLE_FILTER_INVALID');
+    }
     request = {
       type: 'RANDOM',
       examSlug: builder.examSlug,
-      subjectIds: builder.subjectIds,
-      years: builder.years,
-      rounds: builder.rounds,
+      subjectIds,
+      years,
+      rounds,
       questionCount: builder.questionCount,
       answerMode: builder.answerMode,
       options: builder.options,
@@ -162,8 +186,19 @@ function hasUniquePreviewIds(items: readonly QuestionPreview[]): boolean {
 }
 
 export function PrintBuilderPage() {
+  const location = useLocation();
+  const routeIdentity = `${location.key}:${location.search}`;
+
+  return (
+    <PrintBuilderPageState
+      key={routeIdentity}
+      params={new URLSearchParams(location.search)}
+    />
+  );
+}
+
+function PrintBuilderPageState({ params }: { params: URLSearchParams }) {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
   const { status, user } = useAuthSession();
   const owner: OperationOwner =
     status === 'authenticated' && user !== null
@@ -173,6 +208,10 @@ export function PrintBuilderPage() {
         : 'CHECKING';
   const [builder, dispatch] = useReducer(printableSetReducer, params, initialState);
   const builderRef = useRef(builder);
+  const [randomDraft, setRandomDraft] = useState<RandomFilterDrafts>(() =>
+    randomFilterDrafts(builder),
+  );
+  const randomDraftRef = useRef(randomDraft);
   const ownerRef = useRef(owner);
   const previousOwnerRef = useRef(owner);
   const mountedRef = useRef(true);
@@ -185,6 +224,7 @@ export function PrintBuilderPage() {
   );
 
   builderRef.current = builder;
+  randomDraftRef.current = randomDraft;
   ownerRef.current = owner;
 
   const invalidateOperation = useCallback(() => {
@@ -297,7 +337,11 @@ export function PrintBuilderPage() {
       return false;
     }
     try {
-      const current = buildNormalizedRequest(builderRef.current, ownerRef.current);
+      const current = buildNormalizedRequest(
+        builderRef.current,
+        ownerRef.current,
+        randomDraftRef.current,
+      );
       return (
         current.wrong === operation.wrong &&
         printableOperationName(current.request) === operation.name
@@ -309,8 +353,12 @@ export function PrintBuilderPage() {
 
   function clearOperationKey(operation: CreateOperation): boolean {
     if (operation.key === null) return true;
+    if (operation.prepared === null) return false;
     try {
-      return clearIdempotencyKeyIfMatches(operation.name, operation.key);
+      return clearPreparedIdempotencyKeyIfMatches(
+        operation.prepared,
+        operation.key,
+      );
     } catch {
       return false;
     }
@@ -456,32 +504,14 @@ export function PrintBuilderPage() {
     void executeOperation(operation);
   }
 
-  function submit(): void {
-    if (operationRef.current !== null || owner === 'CHECKING') return;
-
-    let normalized: NormalizedOperationRequest;
+  async function prepareAndRun(operation: CreateOperation): Promise<void> {
     try {
-      normalized = buildNormalizedRequest(builderRef.current, ownerRef.current);
+      const prepared = await prepareIdempotencyOperation(operation.name);
+      if (!ownsOperation(operation)) return;
+      operation.prepared = prepared;
+      operation.key = getOrCreatePreparedIdempotencyKey(prepared);
     } catch {
-      setCreateState('rejected');
-      return;
-    }
-
-    const name = printableOperationName(normalized.request);
-    const operation: CreateOperation = {
-      ...normalized,
-      owner: ownerRef.current,
-      generation: builderRef.current.generation,
-      name,
-      key: null,
-      inFlight: false,
-    };
-    operationRef.current = operation;
-
-    try {
-      operation.key = getOrCreateIdempotencyKey(name);
-    } catch {
-      if (operationRef.current === operation) {
+      if (ownsOperation(operation)) {
         operationRef.current = null;
         setCreateState('rejected');
       }
@@ -495,13 +525,58 @@ export function PrintBuilderPage() {
     run(operation);
   }
 
+  function submit(): void {
+    if (operationRef.current !== null || owner === 'CHECKING') return;
+
+    let normalized: NormalizedOperationRequest;
+    try {
+      normalized = buildNormalizedRequest(
+        builderRef.current,
+        ownerRef.current,
+        randomDraftRef.current,
+      );
+    } catch {
+      setCreateState('rejected');
+      return;
+    }
+
+    const name = printableOperationName(normalized.request);
+    const operation: CreateOperation = {
+      ...normalized,
+      owner: ownerRef.current,
+      generation: builderRef.current.generation,
+      name,
+      prepared: null,
+      key: null,
+      inFlight: false,
+    };
+    operationRef.current = operation;
+    setCreateState('running');
+    void prepareAndRun(operation);
+  }
+
   function applyBuilderAction(action: PrintableSetAction): void {
     const current = builderRef.current;
     const next = printableSetReducer(current, action);
     if (next === current) return;
     invalidateOperation();
+    if (action.type === 'SET_TYPE') {
+      const nextDraft = randomFilterDrafts(next);
+      randomDraftRef.current = nextDraft;
+      setRandomDraft(nextDraft);
+    }
     builderRef.current = next;
     dispatch(action);
+  }
+
+  function updateRandomDraft(
+    field: keyof RandomFilterDrafts,
+    value: string,
+  ): void {
+    invalidateOperation();
+    const next = { ...randomDraftRef.current, [field]: value };
+    randomDraftRef.current = next;
+    setRandomDraft(next);
   }
 
   function setRandom(
@@ -573,31 +648,24 @@ export function PrintBuilderPage() {
           <label>
             과목 ID
             <input
-              value={builder.subjectIds.join(',')}
-              onChange={(event) => {
-                const subjectIds = parsePositiveIdList(event.target.value);
-                if (subjectIds !== null) setRandom({ subjectIds });
-              }}
+              value={randomDraft.subjectIds}
+              onChange={(event) =>
+                updateRandomDraft('subjectIds', event.target.value)
+              }
             />
           </label>
           <label>
             연도
             <input
-              value={builder.years.join(',')}
-              onChange={(event) => {
-                const years = parsePositiveIdList(event.target.value);
-                if (years !== null) setRandom({ years });
-              }}
+              value={randomDraft.years}
+              onChange={(event) => updateRandomDraft('years', event.target.value)}
             />
           </label>
           <label>
             회차
             <input
-              value={builder.rounds.join(',')}
-              onChange={(event) => {
-                const rounds = parseRoundList(event.target.value);
-                if (rounds !== null) setRandom({ rounds });
-              }}
+              value={randomDraft.rounds}
+              onChange={(event) => updateRandomDraft('rounds', event.target.value)}
             />
           </label>
           <label>

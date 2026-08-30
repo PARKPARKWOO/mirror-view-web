@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -315,10 +316,12 @@ describe('print builder creation ownership', () => {
     );
     await waitForRouterIdle(router);
     fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByRole('spinbutton', { name: '시험지 ID' }), {
       target: { value: '42' },
     });
     fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     await act(async () => {
       older.reject(new ApiError(400, 'OLDER_REJECTED', 'raw'));
       try {
@@ -413,6 +416,79 @@ describe('print builder creation ownership', () => {
     expect(await screen.findByText('선택할 수 있는 문항이 없습니다.')).toBeVisible();
   });
 
+  it('rehydrates a same-route header navigation instead of keeping stale query state', async () => {
+    vi.spyOn(cbtApi, 'listQuestionPreviews').mockResolvedValue({ items: [], nextCursor: null });
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+    expect(await screen.findByRole('combobox', { name: '구성 방식' })).toHaveValue(
+      'FULL_PAPER',
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: '인쇄 구성' }));
+    await waitForRouterIdle(router);
+
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByRole('combobox', { name: '구성 방식' })).toHaveValue('MANUAL');
+    expect(screen.queryByRole('spinbutton', { name: '시험지 ID' })).toBeNull();
+  });
+
+  it('invalidates an in-flight creation when the same route gets a new search', async () => {
+    const pending = deferred<typeof futureCreated>();
+    const create = vi.spyOn(cbtApi, 'createPrintableSet').mockReturnValue(pending.promise);
+    const put = vi.spyOn(guestSecretStore, 'putPrintable');
+    vi.spyOn(cbtApi, 'listQuestionPreviews').mockResolvedValue({ items: [], nextCursor: null });
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('link', { name: '인쇄 구성' }));
+    await waitForRouterIdle(router);
+    await act(async () => pending.resolve(futureCreated));
+
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByRole('combobox', { name: '구성 방식' })).toHaveValue('MANUAL');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('does not create or persist a key when the route changes while the identity digest is pending', async () => {
+    const digest = deferred<ArrayBuffer>();
+    vi.spyOn(window.crypto.subtle, 'digest').mockReturnValue(digest.promise);
+    const create = vi.spyOn(cbtApi, 'createPrintableSet');
+    vi.spyOn(cbtApi, 'listQuestionPreviews').mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+
+    fireEvent.click(screen.getByRole('link', { name: '인쇄 구성' }));
+    await waitForRouterIdle(router);
+    await act(async () => {
+      digest.resolve(new Uint8Array(32).buffer);
+      await digest.promise;
+      await Promise.resolve();
+    });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(
+      window.sessionStorage.getItem('mirror-view.cbt.idempotency.sha256.v1'),
+    ).toBeNull();
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
+    expect(router.state.location.search).toBe('');
+  });
+
   it('installs the operation before idempotency storage can re-enter submit', async () => {
     const create = vi.spyOn(cbtApi, 'createPrintableSet').mockResolvedValue(futureCreated);
     const { router } = renderAppAt(
@@ -428,7 +504,7 @@ describe('print builder creation ownership', () => {
       value: string,
     ) {
       originalSetItem.call(this, key, value);
-      if (key === 'mirror-view.cbt.idempotency.v1' && !reentered) {
+      if (key === 'mirror-view.cbt.idempotency.sha256.v1' && !reentered) {
         reentered = true;
         fireEvent.click(submit);
       }
@@ -655,6 +731,58 @@ describe('print builder creation ownership', () => {
       answerMode: defaultAnswerMode,
       options: defaultPrintOptions,
     });
+  });
+
+  it('preserves comma-list drafts during ordinary typing and validates them atomically on submit', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(cbtApi, 'listQuestionPreviews').mockResolvedValue({ items: [], nextCursor: null });
+    const create = vi.spyOn(cbtApi, 'createPrintableSet').mockResolvedValue(futureCreated);
+    const { router } = renderAppAt('/cbt/print-builder', { session: 'anonymous' });
+    await waitForRouterIdle(router);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: '구성 방식' }),
+      'RANDOM',
+    );
+    await user.type(screen.getByRole('textbox', { name: '시험 slug' }), 'exam-a');
+    await user.type(screen.getByRole('textbox', { name: '과목 ID' }), '12,11');
+    await user.type(screen.getByRole('textbox', { name: '연도' }), '2026,2025');
+    await user.type(screen.getByRole('textbox', { name: '회차' }), '2,10');
+
+    expect(screen.getByRole('textbox', { name: '과목 ID' })).toHaveValue('12,11');
+    expect(screen.getByRole('textbox', { name: '연도' })).toHaveValue('2026,2025');
+    expect(screen.getByRole('textbox', { name: '회차' })).toHaveValue('2,10');
+    await user.click(screen.getByRole('button', { name: '인쇄 세트 만들기' }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/cbt/print/71'));
+    expect(create.mock.calls[0]![0]).toMatchObject({
+      type: 'RANDOM',
+      subjectIds: [11, 12],
+      years: [2025, 2026],
+      rounds: ['10', '2'],
+    });
+  });
+
+  it('keeps an incomplete RANDOM draft visible but never submits its last valid prefix', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(cbtApi, 'listQuestionPreviews').mockResolvedValue({ items: [], nextCursor: null });
+    const create = vi.spyOn(cbtApi, 'createPrintableSet');
+    const { router } = renderAppAt('/cbt/print-builder', { session: 'anonymous' });
+    await waitForRouterIdle(router);
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: '구성 방식' }),
+      'RANDOM',
+    );
+    await user.type(screen.getByRole('textbox', { name: '시험 slug' }), 'exam-a');
+    await user.type(screen.getByRole('textbox', { name: '과목 ID' }), '12,');
+
+    expect(screen.getByRole('textbox', { name: '과목 ID' })).toHaveValue('12,');
+    await user.click(screen.getByRole('button', { name: '인쇄 세트 만들기' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '인쇄 세트를 만들 수 없습니다.',
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
   });
 
   it('fails a malformed WRONG query closed without calling either creation endpoint', async () => {
