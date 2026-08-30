@@ -10,6 +10,7 @@ import {
   parsePracticeFeedback,
   parsePrintableSetCreated,
   parseQuestionPreviewPage,
+  parseSavedAnswer,
   parseWrongAnswerPage,
 } from '../../features/cbt/api/contracts';
 import { server } from '../msw/server';
@@ -25,6 +26,7 @@ import {
   userSessionContract,
   wrongRetryAttemptDetailContract,
   wrongRetryAttemptResultContract,
+  wrongRetrySavedAnswerContract,
 } from './cbtFixtures';
 
 const API_BASE_URL = 'http://localhost:10000';
@@ -37,6 +39,7 @@ const envelopes = [
   examAttemptDetailContract,
   deadlineAttemptResultContract,
   wrongRetryAttemptDetailContract,
+  wrongRetrySavedAnswerContract,
   correctPracticeCheckContract,
   wrongRetryAttemptResultContract,
   resolvedWrongAnswerContract,
@@ -99,6 +102,7 @@ describe('canonical CBT browser journey fixtures', () => {
 
   it('parses retry attempt 61 through current revision 603 and server-resolved question 502', () => {
     const retry = parseAttemptView(wrongRetryAttemptDetailContract.data);
+    const saved = parseSavedAnswer(wrongRetrySavedAnswerContract.data);
     const feedback = parsePracticeFeedback(correctPracticeCheckContract.data);
     const result = parseAttemptResult(wrongRetryAttemptResultContract.data);
     const wrongPage = parseWrongAnswerPage(resolvedWrongAnswerContract.data);
@@ -107,17 +111,25 @@ describe('canonical CBT browser journey fixtures', () => {
       id: 61,
       sourceType: 'WRONG_RETRY',
       mode: 'PRACTICE',
+      startedAt: '2026-08-11T00:20:00Z',
+      deadlineAt: null,
+      submittedAt: null,
       totalCount: 1,
     });
     expect(retry.questions[0]).toMatchObject({
-      attemptQuestionId: 92,
+      attemptQuestionId: 93,
       questionRevisionId: 603,
       selectedChoiceId: null,
       checked: false,
     });
     expect(retry.questions[0]?.choices.map((choice) => choice.id)).toEqual([73, 74]);
+    expect(saved).toEqual({
+      attemptQuestionId: 93,
+      selectedChoiceId: 73,
+      answerState: 'SAVED',
+    });
     expect(feedback).toMatchObject({
-      attemptQuestionId: 92,
+      attemptQuestionId: 93,
       outcome: 'CORRECT',
       correctChoiceId: 73,
       attemptStatus: 'SUBMITTED',
@@ -130,7 +142,7 @@ describe('canonical CBT browser journey fixtures', () => {
       submittedAt: '2026-08-11T00:21:00Z',
     });
     expect(result.items[0]).toMatchObject({
-      attemptQuestionId: 92,
+      attemptQuestionId: 93,
       selectedChoiceId: 73,
       correctChoiceId: 73,
       outcome: 'CORRECT',
@@ -140,7 +152,25 @@ describe('canonical CBT browser journey fixtures', () => {
       { questionId: 501, status: 'ACTIVE' },
       { questionId: 502, status: 'RESOLVED' },
     ]);
+    expect(wrongPage.items.map((item) => item.lastWrongAt)).toEqual([
+      '2026-08-11T00:20:00Z',
+      '2026-08-11T00:15:00Z',
+    ]);
     expect(wrongPage.nextCursor).toBe('NTE');
+
+    const paperQuestionIds = parseAttemptView(examAttemptDetailContract.data).questions.map(
+      (question) => question.attemptQuestionId,
+    );
+    const paperResultQuestionIds = parseAttemptResult(deadlineAttemptResultContract.data).items.map(
+      (item) => item.attemptQuestionId,
+    );
+    const retryQuestionIds = retry.questions.map((question) => question.attemptQuestionId);
+    const retryResultQuestionIds = result.items.map((item) => item.attemptQuestionId);
+    expect(paperResultQuestionIds).toEqual(paperQuestionIds);
+    expect(retryResultQuestionIds).toEqual(retryQuestionIds);
+    expect(paperQuestionIds).not.toContain(retryQuestionIds[0]);
+    expect(saved.attemptQuestionId).toBe(retryQuestionIds[0]);
+    expect(feedback.attemptQuestionId).toBe(retryQuestionIds[0]);
   });
 
   it('parses distinct cross-exam previews and the USER-owned printable creation', () => {
