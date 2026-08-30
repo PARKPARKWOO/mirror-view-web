@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import {
   defaultPrintOptions,
   initialPrintableSetState,
   normalizePrintableRequest,
+  normalizeWrongPrintableRequest,
   parsePrintableIdsParameter,
   parsePrintablePositiveId,
   printableOperationName,
@@ -152,6 +153,8 @@ describe('printable set reducer and normalization', () => {
       years: [2026],
       rounds: ['2'],
       questionIds: [501],
+      answerMode: 'ANSWER_AND_EXPLANATION' as const,
+      options: { ...defaultPrintOptions, showSource: false },
       generation: 9,
     };
 
@@ -162,6 +165,105 @@ describe('printable set reducer and normalization', () => {
       type: 'MANUAL',
       generation: 10,
     });
+  });
+
+  it('advances generation only when answer mode or a meaningful option changes', () => {
+    expect(
+      printableSetReducer(initialPrintableSetState, {
+        type: 'SET_TYPE',
+        value: 'MANUAL',
+      }),
+    ).toBe(initialPrintableSetState);
+
+    const answerMode = printableSetReducer(initialPrintableSetState, {
+      type: 'SET_ANSWER_MODE',
+      value: 'SEPARATE_ANSWER_KEY',
+    });
+    expect(answerMode).toMatchObject({
+      answerMode: 'SEPARATE_ANSWER_KEY',
+      generation: 1,
+    });
+    expect(
+      printableSetReducer(answerMode, {
+        type: 'SET_ANSWER_MODE',
+        value: 'SEPARATE_ANSWER_KEY',
+      }),
+    ).toBe(answerMode);
+
+    const option = printableSetReducer(answerMode, {
+      type: 'SET_OPTION',
+      name: 'showSource',
+      value: false,
+    });
+    expect(option.options).toEqual({
+      ...defaultPrintOptions,
+      showSource: false,
+    });
+    expect(option.generation).toBe(2);
+    expect(
+      printableSetReducer(option, {
+        type: 'SET_OPTION',
+        name: 'showSource',
+        value: false,
+      }),
+    ).toBe(option);
+    expect(
+      printableSetReducer(option, {
+        type: 'SET_OPTION',
+        name: 'showUserAnswer',
+        value: false,
+      }),
+    ).toBe(option);
+
+    const wrong = printableSetReducer(option, {
+      type: 'SET_TYPE',
+      value: 'WRONG',
+    });
+    const wrongWithoutUserAnswer = printableSetReducer(wrong, {
+      type: 'SET_OPTION',
+      name: 'showUserAnswer',
+      value: false,
+    });
+    expect(wrongWithoutUserAnswer.options.showUserAnswer).toBe(false);
+    expect(wrongWithoutUserAnswer.generation).toBe(wrong.generation + 1);
+
+    const random = {
+      ...initialPrintableSetState,
+      type: 'RANDOM' as const,
+      examSlug: 'exam-a',
+      subjectIds: [11],
+      years: [2026],
+      rounds: ['1'],
+      generation: 8,
+    };
+    expect(
+      printableSetReducer(random, {
+        type: 'SET_RANDOM',
+        examSlug: 'exam-a',
+        subjectIds: [11],
+        years: [2026],
+        rounds: ['1'],
+        questionCount: 20,
+      }),
+    ).toBe(random);
+  });
+
+  it('keeps the shared default for public server normalization and preserves it for WRONG', () => {
+    expect(
+      normalizePrintableRequest({
+        type: 'MANUAL',
+        questionIds: [501],
+        answerMode: defaultAnswerMode,
+        options: defaultPrintOptions,
+      }).options.showUserAnswer,
+    ).toBe(true);
+    expect(
+      normalizeWrongPrintableRequest({
+        questionIds: [501],
+        answerMode: defaultAnswerMode,
+        options: defaultPrintOptions,
+      }).options.showUserAnswer,
+    ).toBe(true);
   });
 
   it.each([
@@ -213,6 +315,153 @@ describe('printable set reducer and normalization', () => {
 });
 
 describe('print builder creation ownership', () => {
+  it('sends labeled answer and common options while leaving the hidden public user-answer default to server normalization', async () => {
+    const create = vi
+      .spyOn(cbtApi, 'createPrintableSet')
+      .mockResolvedValue(futureCreated);
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+
+    const answerMode = await screen.findByRole('combobox', {
+      name: '정답 구성',
+    });
+    expect(answerMode).toHaveValue('QUESTIONS_ONLY');
+    expect(
+      screen.getByRole('option', { name: '문제만' }),
+    ).toHaveValue('QUESTIONS_ONLY');
+    expect(
+      screen.getByRole('option', { name: '별도 정답표' }),
+    ).toHaveValue('SEPARATE_ANSWER_KEY');
+    expect(
+      screen.getByRole('option', { name: '정답 및 해설' }),
+    ).toHaveValue('ANSWER_AND_EXPLANATION');
+
+    fireEvent.change(answerMode, {
+      target: { value: 'ANSWER_AND_EXPLANATION' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: '출처 표시' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '페이지 번호 표시' }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: '선택지 순서 섞기' }),
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: '풀이 여백 표시' }));
+    expect(
+      screen.queryByRole('checkbox', { name: '내가 선택한 답 표시' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '인쇄 세트 만들기' }));
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/cbt/print/71'),
+    );
+    expect(create.mock.calls[0]![0]).toEqual({
+      type: 'FULL_PAPER',
+      paperId: 41,
+      answerMode: 'ANSWER_AND_EXPLANATION',
+      options: {
+        showSource: false,
+        showPageNumber: false,
+        shuffleChoices: true,
+        showWorkingSpace: true,
+        showUserAnswer: true,
+      },
+    });
+  });
+
+  it('shows the user-answer option only for WRONG and sends its selected value', async () => {
+    const create = vi
+      .spyOn(cbtApi, 'createWrongPrintableSet')
+      .mockResolvedValue({ ...futureCreated, guestToken: null });
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
+    vi.spyOn(cbtApi, 'getAttempt').mockReturnValue(new Promise(() => undefined));
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=WRONG&questionIds=502,501',
+      { session: 'authenticated' },
+    );
+    await waitForRouterIdle(router);
+
+    const showUserAnswer = await screen.findByRole('checkbox', {
+      name: '내가 선택한 답 표시',
+    });
+    expect(showUserAnswer).toBeChecked();
+    fireEvent.click(showUserAnswer);
+    fireEvent.change(screen.getByRole('combobox', { name: '정답 구성' }), {
+      target: { value: 'SEPARATE_ANSWER_KEY' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '인쇄 세트 만들기' }));
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/cbt/print/71'),
+    );
+    expect(create.mock.calls[0]![0]).toEqual({
+      questionIds: [502, 501],
+      answerMode: 'SEPARATE_ANSWER_KEY',
+      options: {
+        ...defaultPrintOptions,
+        showUserAnswer: false,
+      },
+    });
+  });
+
+  it('keeps an uncertain operation for a same-value event but invalidates it on an effective option change', async () => {
+    const create = vi
+      .spyOn(cbtApi, 'createPrintableSet')
+      .mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'raw'));
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+    const retry = await screen.findByRole('button', {
+      name: '같은 요청으로 다시 시도',
+    });
+
+    fireEvent.change(screen.getByRole('combobox', { name: '정답 구성' }), {
+      target: { value: 'QUESTIONS_ONLY' },
+    });
+    expect(retry).toBeVisible();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '출처 표시' }));
+    expect(
+      await screen.findByRole('button', { name: '인쇄 세트 만들기' }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: '같은 요청으로 다시 시도' }),
+    ).not.toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('fences a running creation when the answer mode changes', async () => {
+    const pending = deferred<typeof futureCreated>();
+    vi.spyOn(cbtApi, 'createPrintableSet').mockReturnValue(pending.promise);
+    const put = vi.spyOn(guestSecretStore, 'putPrintable');
+    const { router } = renderAppAt(
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+      { session: 'anonymous' },
+    );
+    await waitForRouterIdle(router);
+    fireEvent.click(await screen.findByRole('button', { name: '인쇄 세트 만들기' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '정답 구성' }), {
+      target: { value: 'SEPARATE_ANSWER_KEY' },
+    });
+    pending.resolve(futureCreated);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: '인쇄 세트 만들기' }),
+      ).toBeVisible(),
+    );
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('stores a guest secret before one exact navigation and later equal creation gets a fresh key', async () => {
     const order: string[] = [];
     vi.spyOn(guestSecretStore, 'putPrintable').mockImplementation(() => { order.push('stored'); });
@@ -661,10 +910,13 @@ describe('print builder creation ownership', () => {
     const { router } = renderAppAt('/cbt/print-builder', { session: 'anonymous' });
     await waitForRouterIdle(router);
     await screen.findByRole('checkbox', { name: '시험 A · 문항 100' });
-    screen.getAllByRole('checkbox').forEach((checkbox) => fireEvent.click(checkbox));
+    const selection = screen.getByRole('region', { name: '문항 선택' });
+    within(selection)
+      .getAllByRole('checkbox')
+      .forEach((checkbox) => fireEvent.click(checkbox));
     fireEvent.click(screen.getByRole('button', { name: '문항 더 불러오기' }));
     await screen.findByRole('checkbox', { name: '시험 A · 문항 200' });
-    screen
+    within(selection)
       .getAllByRole('checkbox')
       .slice(100)
       .forEach((checkbox) => fireEvent.click(checkbox));

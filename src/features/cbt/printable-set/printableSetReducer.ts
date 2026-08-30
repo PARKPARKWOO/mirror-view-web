@@ -39,10 +39,20 @@ export type PrintableSetAction =
   | { type: 'SET_TYPE'; value: BuilderType }
   | { type: 'SET_PAPER'; value: number }
   | { type: 'SET_RANDOM'; examSlug: string; subjectIds: number[]; years: number[]; rounds: string[]; questionCount: number }
+  | { type: 'SET_ANSWER_MODE'; value: AnswerMode }
+  | { type: 'SET_OPTION'; name: keyof PrintOptions; value: boolean }
   | { type: 'TOGGLE_QUESTION'; id: number; allowed: boolean; checked: boolean };
+
+function arraysEqual<T>(left: readonly T[], right: readonly T[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
 
 export function printableSetReducer(state: PrintableSetState, action: PrintableSetAction): PrintableSetState {
   if (action.type === 'SET_TYPE') {
+    if (state.type === action.value) return state;
     return { ...initialPrintableSetState, type: action.value, generation: state.generation + 1 };
   }
   if (action.type === 'SET_PAPER') {
@@ -50,7 +60,47 @@ export function printableSetReducer(state: PrintableSetState, action: PrintableS
     return { ...state, paperId: action.value, generation: state.generation + 1 };
   }
   if (action.type === 'SET_RANDOM') {
-    return { ...state, ...action, type: 'RANDOM', generation: state.generation + 1 };
+    if (
+      state.type === 'RANDOM' &&
+      state.examSlug === action.examSlug &&
+      arraysEqual(state.subjectIds, action.subjectIds) &&
+      arraysEqual(state.years, action.years) &&
+      arraysEqual(state.rounds, action.rounds) &&
+      state.questionCount === action.questionCount
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      type: 'RANDOM',
+      examSlug: action.examSlug,
+      subjectIds: action.subjectIds,
+      years: action.years,
+      rounds: action.rounds,
+      questionCount: action.questionCount,
+      generation: state.generation + 1,
+    };
+  }
+  if (action.type === 'SET_ANSWER_MODE') {
+    if (state.answerMode === action.value) return state;
+    return {
+      ...state,
+      answerMode: action.value,
+      generation: state.generation + 1,
+    };
+  }
+  if (action.type === 'SET_OPTION') {
+    if (
+      (action.name === 'showUserAnswer' && state.type !== 'WRONG') ||
+      state.options[action.name] === action.value
+    ) {
+      return state;
+    }
+    return {
+      ...state,
+      options: { ...state.options, [action.name]: action.value },
+      generation: state.generation + 1,
+    };
   }
   if (!action.allowed || !Number.isSafeInteger(action.id) || action.id <= 0) return state;
   const selectedIndex = state.questionIds.indexOf(action.id);

@@ -573,6 +573,7 @@ function PrintBuilderPageState({ params }: { params: URLSearchParams }) {
     field: keyof RandomFilterDrafts,
     value: string,
   ): void {
+    if (randomDraftRef.current[field] === value) return;
     invalidateOperation();
     const next = { ...randomDraftRef.current, [field]: value };
     randomDraftRef.current = next;
@@ -617,6 +618,98 @@ function PrintBuilderPageState({ params }: { params: URLSearchParams }) {
         <option value="RANDOM">무작위 구성</option>
         <option value="WRONG">선택 오답</option>
       </select>
+
+      <label htmlFor="print-answer-mode">정답 구성</label>
+      <select
+        id="print-answer-mode"
+        value={builder.answerMode}
+        onChange={(event) =>
+          applyBuilderAction({
+            type: 'SET_ANSWER_MODE',
+            value: event.target.value as PrintableSetState['answerMode'],
+          })
+        }
+      >
+        <option value="QUESTIONS_ONLY">문제만</option>
+        <option value="SEPARATE_ANSWER_KEY">별도 정답표</option>
+        <option value="ANSWER_AND_EXPLANATION">정답 및 해설</option>
+      </select>
+
+      <fieldset>
+        <legend>인쇄 옵션</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={builder.options.showSource}
+            onChange={(event) =>
+              applyBuilderAction({
+                type: 'SET_OPTION',
+                name: 'showSource',
+                value: event.target.checked,
+              })
+            }
+          />
+          출처 표시
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={builder.options.showPageNumber}
+            onChange={(event) =>
+              applyBuilderAction({
+                type: 'SET_OPTION',
+                name: 'showPageNumber',
+                value: event.target.checked,
+              })
+            }
+          />
+          페이지 번호 표시
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={builder.options.shuffleChoices}
+            onChange={(event) =>
+              applyBuilderAction({
+                type: 'SET_OPTION',
+                name: 'shuffleChoices',
+                value: event.target.checked,
+              })
+            }
+          />
+          선택지 순서 섞기
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={builder.options.showWorkingSpace}
+            onChange={(event) =>
+              applyBuilderAction({
+                type: 'SET_OPTION',
+                name: 'showWorkingSpace',
+                value: event.target.checked,
+              })
+            }
+          />
+          풀이 여백 표시
+        </label>
+        {builder.type === 'WRONG' ? (
+          <label>
+            <input
+              type="checkbox"
+              checked={builder.options.showUserAnswer}
+              onChange={(event) =>
+                applyBuilderAction({
+                  type: 'SET_OPTION',
+                  name: 'showUserAnswer',
+                  value: event.target.checked,
+                })
+              }
+            />
+            내가 선택한 답 표시
+          </label>
+        ) : null}
+      </fieldset>
 
       {builder.type === 'FULL_PAPER' ? (
         <>
