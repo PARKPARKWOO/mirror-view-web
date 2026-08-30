@@ -73,8 +73,12 @@ function AnswerSection({ preview }: { preview: PrintablePreview }) {
 }
 
 export function PrintDocument({ preview }: { preview: PrintablePreview }) {
+  const documentClassName = preview.set.options.showPageNumber
+    ? 'print-document print-document--numbered'
+    : 'print-document';
+
   return (
-    <article className="print-document" aria-labelledby="print-document-title">
+    <article className={documentClassName} aria-labelledby="print-document-title">
       <header className="print-document-header">
         <h1 id="print-document-title">{preview.set.title}</h1>
         <p>{`${preview.set.questionCount}문항`}</p>

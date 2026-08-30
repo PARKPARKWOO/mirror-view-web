@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
+import { parse } from 'postcss';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../../app/api/apiError';
@@ -234,6 +235,9 @@ describe('PrintDocument structural rendering', () => {
       'src',
       '/api/v1/cbt/assets/81',
     );
+    expect(document.querySelector('.print-document')).toHaveClass(
+      'print-document--numbered',
+    );
     expect(document.querySelector('.print-page-number')).toBeInTheDocument();
     expect(document.querySelector('.answer-section')).not.toBeInTheDocument();
     expect(document.querySelector('[hidden]')).not.toBeInTheDocument();
@@ -336,6 +340,9 @@ describe('PrintDocument structural rendering', () => {
       firstQuestion?.textContent?.indexOf('1번 Alpha') ?? 0,
     );
     expect(screen.queryByText(/출처:/)).not.toBeInTheDocument();
+    expect(document.querySelector('.print-document')).not.toHaveClass(
+      'print-document--numbered',
+    );
     expect(document.querySelector('.print-page-number')).not.toBeInTheDocument();
     expect(document.querySelectorAll('.working-space')).toHaveLength(2);
   });
@@ -689,6 +696,32 @@ describe('explicit browser printing readiness', () => {
 });
 
 describe('print stylesheet', () => {
+  it('places the automatic page counter in a named page margin box', () => {
+    const root = parse(printStyles);
+    const numberedPage = root.nodes.find(
+      (node) =>
+        node.type === 'atrule' &&
+        node.name === 'page' &&
+        node.params === 'cbt-numbered',
+    );
+    expect(numberedPage).toBeDefined();
+    if (numberedPage?.type !== 'atrule') return;
+
+    const bottomRight = numberedPage.nodes?.find(
+      (node) => node.type === 'atrule' && node.name === 'bottom-right',
+    );
+    expect(bottomRight?.toString()).toContain("content: '페이지 ' counter(page)");
+
+    const domCounterRules: string[] = [];
+    root.walkRules('.print-page-number::after', (rule) => {
+      domCounterRules.push(rule.toString());
+    });
+    expect(domCounterRules).toHaveLength(0);
+    expect(printStyles).toMatch(
+      /@media\s+print\s*\{[\s\S]*?\.print-document--numbered\s*\{[^}]*page:\s*cbt-numbered;/s,
+    );
+  });
+
   it('defines the required A4 and print-break rules without hiding mobile actions', () => {
     expect(printStyles).toMatch(/@page\s*\{[^}]*size:\s*A4;[^}]*margin:\s*14mm 12mm 16mm;/s);
     expect(printStyles).toMatch(/@media\s+print\s*\{[\s\S]*?\.print-actions\s*\{[^}]*display:\s*none\s*!important;/s);
