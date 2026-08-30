@@ -25,6 +25,20 @@ export const appRoutes: RouteObject[] = [
     element: <LoginCallbackPage />,
   },
   {
+    path: '/cbt/print/:printableSetId',
+    hydrateFallbackElement: cbtHydrateFallback,
+    lazy: async () => {
+      const { PrintableSetPage, PrintableSetRouteError } = await import(
+        '../features/cbt/printable-set/PrintableSetPage'
+      );
+
+      return {
+        Component: PrintableSetPage,
+        ErrorBoundary: PrintableSetRouteError,
+      };
+    },
+  },
+  {
     path: '/cbt',
     hydrateFallbackElement: cbtHydrateFallback,
     lazy: async () => {
