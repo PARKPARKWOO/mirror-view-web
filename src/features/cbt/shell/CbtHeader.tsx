@@ -6,6 +6,9 @@ export function CbtHeader() {
       <Link className="cbt-brand" to="/cbt">
         Mirror-View CBT
       </Link>
+      <nav className="cbt-primary-actions" aria-label="CBT 주요 메뉴">
+        <Link to="/cbt/print-builder">인쇄 구성</Link>
+      </nav>
     </header>
   );
 }

@@ -1,6 +1,7 @@
 import { httpRequest, type HttpRequestConfig } from '../../../app/api/httpClient';
 import {
   CbtContractError,
+  type AnswerMode,
   type AttemptCreated,
   type AttemptMode,
   type AttemptStatus,
@@ -13,12 +14,16 @@ import {
   type ExamSummary,
   type PaperDetail,
   type PaperSummary,
+  type PrintOptions,
+  type PrintableSetCreateRequest,
+  type PrintableSetCreated,
   type PracticeFeedback,
   type QuestionPreview,
   type SavedAnswer,
   type WrongAnswerRow,
   type WrongAnswerStatus,
   type WrongRetryCreated,
+  type WrongPrintableSetCreateRequest,
   parseAttemptHistoryPage,
   parseAttemptCreated,
   parseAttemptResult,
@@ -27,6 +32,7 @@ import {
   parseExamPage,
   parsePaperDetail,
   parsePaperPage,
+  parsePrintableSetCreated,
   parsePracticeFeedback,
   parseQuestionPreviewPage,
   parseSavedAnswer,
@@ -109,11 +115,197 @@ function requireEnum<T extends string>(value: T | undefined, allowed: readonly T
   return value;
 }
 
-function requireQuestionIds(questionIds: readonly number[]): number[] {
-  if (questionIds.length < 1 || questionIds.length > 200) throw new CbtContractError();
-  const safe = questionIds.map((id) => requirePositiveCbtId(id, 'questionId'));
+function requireQuestionIds(questionIds: unknown): number[] {
+  return requirePositiveUniqueIds(questionIds, 'questionId', false, 200);
+}
+
+function requireRequestRecord(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireExactRequestKeys(
+  record: Record<string, unknown>,
+  expected: readonly string[],
+): void {
+  const actual = Object.keys(record).sort();
+  const sortedExpected = [...expected].sort();
+  if (
+    actual.length !== sortedExpected.length ||
+    actual.some((key, index) => key !== sortedExpected[index])
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+}
+
+function requirePositiveUniqueIds(
+  value: unknown,
+  field: string,
+  allowEmpty: boolean,
+  maximum: number,
+): number[] {
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > maximum) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  const safe = value.map((id) => requirePositiveCbtId(id, field));
   if (new Set(safe).size !== safe.length) throw new CbtContractError();
   return safe;
+}
+
+function requirePrintOptions(value: unknown): PrintOptions {
+  const options = requireRequestRecord(value);
+  requireExactRequestKeys(options, [
+    'showSource',
+    'showPageNumber',
+    'shuffleChoices',
+    'showWorkingSpace',
+    'showUserAnswer',
+  ]);
+  if (
+    typeof options.showSource !== 'boolean' ||
+    typeof options.showPageNumber !== 'boolean' ||
+    typeof options.shuffleChoices !== 'boolean' ||
+    typeof options.showWorkingSpace !== 'boolean' ||
+    typeof options.showUserAnswer !== 'boolean'
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return {
+    showSource: options.showSource,
+    showPageNumber: options.showPageNumber,
+    shuffleChoices: options.shuffleChoices,
+    showWorkingSpace: options.showWorkingSpace,
+    showUserAnswer: options.showUserAnswer,
+  };
+}
+
+function requireAnswerMode(value: unknown): AnswerMode {
+  if (
+    value !== 'QUESTIONS_ONLY' &&
+    value !== 'SEPARATE_ANSWER_KEY' &&
+    value !== 'ANSWER_AND_EXPLANATION'
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return value;
+}
+
+function requireRandomYears(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length > 8_100) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  const years = value.map((year) => {
+    if (
+      typeof year !== 'number' ||
+      !Number.isSafeInteger(year) ||
+      year < 1900 ||
+      year > 9999
+    ) {
+      throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+    }
+    return year;
+  });
+  if (new Set(years).size !== years.length) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return years;
+}
+
+function requireRandomRounds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 10_000) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  const rounds = value.map((round) => {
+    if (
+      typeof round !== 'string' ||
+      round.length === 0 ||
+      round.length > 80 ||
+      round.trim() !== round
+    ) {
+      throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+    }
+    return round;
+  });
+  if (new Set(rounds).size !== rounds.length) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return rounds;
+}
+
+function requirePrintableCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 200) {
+    throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+  }
+  return value;
+}
+
+function requirePrintableSetCreateRequest(value: unknown): PrintableSetCreateRequest {
+  const request = requireRequestRecord(value);
+  const answerMode = requireAnswerMode(request.answerMode);
+  const options = requirePrintOptions(request.options);
+
+  if (request.type === 'FULL_PAPER') {
+    requireExactRequestKeys(request, ['type', 'paperId', 'answerMode', 'options']);
+    return {
+      type: 'FULL_PAPER',
+      paperId: requirePositiveCbtId(request.paperId, 'paperId'),
+      answerMode,
+      options,
+    };
+  }
+
+  if (request.type === 'RANDOM') {
+    requireExactRequestKeys(request, [
+      'type',
+      'examSlug',
+      'subjectIds',
+      'years',
+      'rounds',
+      'questionCount',
+      'answerMode',
+      'options',
+    ]);
+    if (
+      typeof request.examSlug !== 'string' ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(request.examSlug)
+    ) {
+      throw new CbtContractError('CBT_PRINTABLE_REQUEST_INVALID');
+    }
+    return {
+      type: 'RANDOM',
+      examSlug: request.examSlug,
+      subjectIds: requirePositiveUniqueIds(request.subjectIds, 'subjectId', true, 10_000),
+      years: requireRandomYears(request.years),
+      rounds: requireRandomRounds(request.rounds),
+      questionCount: requirePrintableCount(request.questionCount),
+      answerMode,
+      options,
+    };
+  }
+
+  if (request.type === 'MANUAL') {
+    requireExactRequestKeys(request, ['type', 'questionIds', 'answerMode', 'options']);
+    return {
+      type: 'MANUAL',
+      questionIds: requireQuestionIds(request.questionIds),
+      answerMode,
+      options,
+    };
+  }
+
+  throw new CbtContractError('CBT_PRINTABLE_TYPE_INVALID');
+}
+
+function requireWrongPrintableSetCreateRequest(value: unknown): WrongPrintableSetCreateRequest {
+  const request = requireRequestRecord(value);
+  requireExactRequestKeys(request, ['questionIds', 'answerMode', 'options']);
+  return {
+    questionIds: requireQuestionIds(request.questionIds),
+    answerMode: requireAnswerMode(request.answerMode),
+    options: requirePrintOptions(request.options),
+  };
 }
 
 async function requestAndParse<T, TBody = unknown>(
@@ -125,6 +317,40 @@ async function requestAndParse<T, TBody = unknown>(
 }
 
 export const cbtApi = {
+  async createPrintableSet(
+    body: PrintableSetCreateRequest,
+    idempotencyKey: string,
+  ): Promise<PrintableSetCreated> {
+    const safeBody = requirePrintableSetCreateRequest(body);
+    return requestAndParse(
+      {
+        method: 'POST',
+        url: '/api/v1/cbt/printable-sets',
+        authMode: 'OPTIONAL',
+        data: safeBody,
+        idempotencyKey,
+      },
+      parsePrintableSetCreated,
+    );
+  },
+
+  async createWrongPrintableSet(
+    body: WrongPrintableSetCreateRequest,
+    idempotencyKey: string,
+  ): Promise<PrintableSetCreated> {
+    const safeBody = requireWrongPrintableSetCreateRequest(body);
+    return requestAndParse(
+      {
+        method: 'POST',
+        url: '/api/v1/cbt/me/wrong-answers/printable-set',
+        authMode: 'REQUIRED',
+        data: safeBody,
+        idempotencyKey,
+      },
+      parsePrintableSetCreated,
+    );
+  },
+
   async listMyAttempts(
     filters: AttemptHistoryFilters,
     signal?: AbortSignal,

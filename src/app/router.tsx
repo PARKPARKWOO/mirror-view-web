@@ -77,6 +77,13 @@ export const appRoutes: RouteObject[] = [
         },
       },
       {
+        path: 'print-builder',
+        lazy: async () => {
+          const { PrintBuilderPage } = await import('../features/cbt/printable-set/PrintBuilderPage');
+          return { Component: PrintBuilderPage };
+        },
+      },
+      {
         path: 'history',
         lazy: async () => {
           const [{ HistoryPage }, { RequireUser }] = await Promise.all([

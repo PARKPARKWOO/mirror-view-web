@@ -1,7 +1,8 @@
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearIdempotencyKey, getOrCreateIdempotencyKey } from '../../../app/api/idempotency';
+import { setRequiredUnauthorizedHandler } from '../../../app/api/httpClient';
 import {
   attemptClaimContract,
   attemptDetailContract,
@@ -24,6 +25,7 @@ import {
 } from '../../../test/fixtures/cbtFixtures';
 import { server } from '../../../test/msw/server';
 import { CbtContractError } from './contracts';
+import type { PrintableSetCreateRequest, PrintOptions } from './contracts';
 import { cbtApi } from './cbtApi';
 import { CbtRouteIdError, parsePositiveCbtId } from './cbtId';
 
@@ -69,6 +71,287 @@ function visitContract(value: unknown, visit: (key: string, value: unknown) => v
 beforeEach(() => {
   window.sessionStorage.clear();
   document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-08-11T00:00:00Z'));
+});
+
+afterEach(() => {
+  setRequiredUnauthorizedHandler(null);
+  vi.restoreAllMocks();
+});
+
+describe('printable set creation contracts', () => {
+  const options: PrintOptions = {
+    showSource: true,
+    showPageNumber: true,
+    shuffleChoices: false,
+    showWorkingSpace: false,
+    showUserAnswer: true,
+  };
+  const fullPaperRequest: PrintableSetCreateRequest = {
+    type: 'FULL_PAPER',
+    paperId: 101,
+    answerMode: 'QUESTIONS_ONLY',
+    options,
+  };
+
+  it.each<PrintableSetCreateRequest>([
+    fullPaperRequest,
+    {
+      type: 'RANDOM',
+      examSlug: 'exam-a',
+      subjectIds: [11, 12],
+      years: [2025, 2026],
+      rounds: ['1', '2'],
+      questionCount: 20,
+      answerMode: 'QUESTIONS_ONLY',
+      options,
+    },
+    {
+      type: 'MANUAL',
+      questionIds: [501, 902],
+      answerMode: 'QUESTIONS_ONLY',
+      options,
+    },
+  ])('sends exact public $type body with only idempotency and optional cookie auth', async (body) => {
+    let request!: Request;
+    let captured: unknown;
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/printable-sets`, async ({ request: value }) => {
+        request = value;
+        captured = await value.json();
+        return HttpResponse.json(guestPrintableCreateContract);
+      }),
+    );
+
+    await expect(
+      cbtApi.createPrintableSet(body, '11111111-1111-4111-8111-111111111111'),
+    ).resolves.toEqual(guestPrintableCreateContract.data);
+
+    expect(captured).toEqual(body);
+    expect(request.headers.get('Idempotency-Key')).toBe(
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(
+      Array.from(request.headers.keys()).filter((name) => name === 'idempotency-key'),
+    ).toHaveLength(1);
+    expect(request.headers.get('Authorization')).toBeNull();
+    expect(request.headers.get('X-CBT-Attempt-Token')).toBeNull();
+    expect(request.headers.get('X-CBT-Printable-Token')).toBeNull();
+    expect(request.headers.get('X-CBT-Installation-Id')).toBeNull();
+  });
+
+  it('sends exact WRONG body to required-user endpoint without a type or token header', async () => {
+    const body = { questionIds: [502, 501], answerMode: 'QUESTIONS_ONLY' as const, options };
+    let request!: Request;
+    let captured: unknown;
+    server.use(
+      http.post(
+        `${API_BASE_URL}/api/v1/cbt/me/wrong-answers/printable-set`,
+        async ({ request: value }) => {
+          request = value;
+          captured = await value.json();
+          return HttpResponse.json(guestPrintableCreateContract);
+        },
+      ),
+    );
+
+    await expect(
+      cbtApi.createWrongPrintableSet(body, '11111111-1111-4111-8111-111111111111'),
+    ).resolves.toEqual(guestPrintableCreateContract.data);
+
+    expect(captured).toEqual(body);
+    expect(captured).not.toHaveProperty('type');
+    expect(request.headers.get('Idempotency-Key')).toBe(
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(
+      Array.from(request.headers.keys()).filter((name) => name === 'idempotency-key'),
+    ).toHaveLength(1);
+    expect(request.headers.get('Authorization')).toBeNull();
+    expect(request.headers.get('X-CBT-Attempt-Token')).toBeNull();
+    expect(request.headers.get('X-CBT-Printable-Token')).toBeNull();
+    expect(request.headers.get('X-CBT-Installation-Id')).toBeNull();
+  });
+
+  it('marks a required-user WRONG 401 unauthorized without changing an optional public request', async () => {
+    const unauthorized = vi.fn();
+    setRequiredUnauthorizedHandler(unauthorized);
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers/printable-set`, () =>
+        HttpResponse.json(
+          { success: false, code: 'UNAUTHORIZED', message: 'unauthorized' },
+          { status: 401 },
+        )),
+      http.post(`${API_BASE_URL}/api/v1/cbt/printable-sets`, () =>
+        HttpResponse.json(
+          { success: false, code: 'UNAUTHORIZED', message: 'unauthorized' },
+          { status: 401 },
+        )),
+    );
+
+    await expect(
+      cbtApi.createPrintableSet(fullPaperRequest, '11111111-1111-4111-8111-111111111111'),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(unauthorized).not.toHaveBeenCalled();
+
+    await expect(
+      cbtApi.createWrongPrintableSet(
+        { questionIds: [501], answerMode: 'QUESTIONS_ONLY', options },
+        '11111111-1111-4111-8111-111111111111',
+      ),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(unauthorized).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['an unknown FULL_PAPER field', { ...fullPaperRequest, questionIds: [501] }],
+    [
+      'a missing FULL_PAPER field',
+      { type: 'FULL_PAPER', answerMode: 'QUESTIONS_ONLY', options },
+    ],
+    ['an unsafe paper ID', { ...fullPaperRequest, paperId: 0 }],
+    [
+      'an invalid RANDOM slug',
+      {
+        type: 'RANDOM',
+        examSlug: 'Exam A',
+        subjectIds: [],
+        years: [],
+        rounds: [],
+        questionCount: 1,
+        answerMode: 'QUESTIONS_ONLY',
+        options,
+      },
+    ],
+    [
+      'duplicate RANDOM subject IDs',
+      {
+        type: 'RANDOM',
+        examSlug: 'exam-a',
+        subjectIds: [11, 11],
+        years: [],
+        rounds: [],
+        questionCount: 1,
+        answerMode: 'QUESTIONS_ONLY',
+        options,
+      },
+    ],
+    [
+      'an out-of-range RANDOM year',
+      {
+        type: 'RANDOM',
+        examSlug: 'exam-a',
+        subjectIds: [],
+        years: [1899],
+        rounds: [],
+        questionCount: 1,
+        answerMode: 'QUESTIONS_ONLY',
+        options,
+      },
+    ],
+    [
+      'a non-canonical RANDOM round',
+      {
+        type: 'RANDOM',
+        examSlug: 'exam-a',
+        subjectIds: [],
+        years: [],
+        rounds: [' 1'],
+        questionCount: 1,
+        answerMode: 'QUESTIONS_ONLY',
+        options,
+      },
+    ],
+    [
+      'a RANDOM count above the Web set maximum',
+      {
+        type: 'RANDOM',
+        examSlug: 'exam-a',
+        subjectIds: [],
+        years: [],
+        rounds: [],
+        questionCount: 201,
+        answerMode: 'QUESTIONS_ONLY',
+        options,
+      },
+    ],
+    [
+      'empty MANUAL IDs',
+      { type: 'MANUAL', questionIds: [], answerMode: 'QUESTIONS_ONLY', options },
+    ],
+    [
+      'duplicate MANUAL IDs',
+      { type: 'MANUAL', questionIds: [501, 501], answerMode: 'QUESTIONS_ONLY', options },
+    ],
+    [
+      'an unknown print option',
+      {
+        ...fullPaperRequest,
+        options: { ...options, serverSeed: false },
+      },
+    ],
+    [
+      'a non-boolean print option',
+      {
+        ...fullPaperRequest,
+        options: { ...options, showSource: 'true' },
+      },
+    ],
+    ['an unknown answer mode', { ...fullPaperRequest, answerMode: 'ANSWERS_INLINE' }],
+  ])('rejects %s before the public printable request boundary', async (_name, body) => {
+    let requests = 0;
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/printable-sets`, () => {
+        requests += 1;
+        return HttpResponse.json(guestPrintableCreateContract);
+      }),
+    );
+
+    await expect(
+      cbtApi.createPrintableSet(
+        body as PrintableSetCreateRequest,
+        '11111111-1111-4111-8111-111111111111',
+      ),
+    ).rejects.toThrow();
+    expect(requests).toBe(0);
+  });
+
+  it.each([
+    [
+      'a type field',
+      { type: 'WRONG', questionIds: [501], answerMode: 'QUESTIONS_ONLY', options },
+    ],
+    ['empty IDs', { questionIds: [], answerMode: 'QUESTIONS_ONLY', options }],
+    [
+      'duplicate IDs',
+      { questionIds: [501, 501], answerMode: 'QUESTIONS_ONLY', options },
+    ],
+    ['an unsafe ID', { questionIds: [0], answerMode: 'QUESTIONS_ONLY', options }],
+    [
+      'an unknown option',
+      {
+        questionIds: [501],
+        answerMode: 'QUESTIONS_ONLY',
+        options: { ...options, seed: 1 },
+      },
+    ],
+  ])('rejects WRONG input with %s before the USER request boundary', async (_name, body) => {
+    let requests = 0;
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/me/wrong-answers/printable-set`, () => {
+        requests += 1;
+        return HttpResponse.json(guestPrintableCreateContract);
+      }),
+    );
+
+    await expect(
+      cbtApi.createWrongPrintableSet(
+        body as Parameters<typeof cbtApi.createWrongPrintableSet>[0],
+        '11111111-1111-4111-8111-111111111111',
+      ),
+    ).rejects.toThrow();
+    expect(requests).toBe(0);
+  });
 });
 
 describe('CBT IDs and frozen fixtures', () => {
@@ -443,6 +726,271 @@ describe('cbtApi attempt contracts and headers', () => {
 });
 
 describe('cbtApi strict response parsing', () => {
+  const fullPaperRequest: PrintableSetCreateRequest = {
+    type: 'FULL_PAPER',
+    paperId: 101,
+    answerMode: 'QUESTIONS_ONLY',
+    options: {
+      showSource: true,
+      showPageNumber: true,
+      shuffleChoices: false,
+      showWorkingSpace: false,
+      showUserAnswer: true,
+    },
+  };
+
+  async function requestPrintableWith(data: Record<string, unknown>): Promise<unknown> {
+    server.use(
+      http.post(`${API_BASE_URL}/api/v1/cbt/printable-sets`, () =>
+        HttpResponse.json({ success: true, data })),
+    );
+    return cbtApi.createPrintableSet(
+      fullPaperRequest,
+      '11111111-1111-4111-8111-111111111111',
+    );
+  }
+
+  it('parses the byte-identical Task 2 PrintableSet creation fixture', async () => {
+    await expect(
+      cbtApi.createPrintableSet(
+        fullPaperRequest,
+        '11111111-1111-4111-8111-111111111111',
+      ),
+    ).resolves.toEqual(guestPrintableCreateContract.data);
+  });
+
+  it('keeps creation DTO parsing ownership-neutral for a null USER token', async () => {
+    const data = { ...guestPrintableCreateContract.data, guestToken: null };
+
+    await expect(requestPrintableWith(data)).resolves.toEqual(data);
+  });
+
+  it.each([
+    [
+      'an unknown key',
+      { ...guestPrintableCreateContract.data, owner: 'GUEST' },
+    ],
+    [
+      'a missing key',
+      Object.fromEntries(
+        Object.entries(guestPrintableCreateContract.data).filter(([key]) => key !== 'guestToken'),
+      ),
+    ],
+    ['a zero printable ID', { ...guestPrintableCreateContract.data, printableSetId: 0 }],
+    ['a string printable ID', { ...guestPrintableCreateContract.data, printableSetId: '71' }],
+    ['a zero question count', { ...guestPrintableCreateContract.data, questionCount: 0 }],
+    ['a count above 200', { ...guestPrintableCreateContract.data, questionCount: 201 }],
+    ['a fractional count', { ...guestPrintableCreateContract.data, questionCount: 1.5 }],
+    ['a non-string guest token', { ...guestPrintableCreateContract.data, guestToken: 71 }],
+    [
+      'a past expiry',
+      { ...guestPrintableCreateContract.data, expiresAt: '2026-08-10T23:59:59Z' },
+    ],
+    [
+      'an expiry equal to now',
+      { ...guestPrintableCreateContract.data, expiresAt: '2026-08-11T00:00:00Z' },
+    ],
+    [
+      'an impossible expiry',
+      { ...guestPrintableCreateContract.data, expiresAt: '2099-02-30T00:00:00Z' },
+    ],
+    [
+      'an offset expiry',
+      { ...guestPrintableCreateContract.data, expiresAt: '2099-08-12T00:00:00+00:00' },
+    ],
+  ])('rejects PrintableSet creation data with %s', async (_name, data) => {
+    await expect(requestPrintableWith(data)).rejects.toThrow();
+  });
+
+  it('accepts an existing canonical fractional UTC instant without rewriting it', async () => {
+    const data = {
+      ...guestPrintableCreateContract.data,
+      expiresAt: '2099-08-12T00:00:00.123456789Z',
+    };
+
+    await expect(requestPrintableWith(data)).resolves.toEqual(data);
+  });
+
+  type PreviewItemFixture = Record<string, unknown> & {
+    subject: Record<string, unknown>;
+    choices: Array<Record<string, unknown>>;
+    assets: Array<Record<string, unknown>>;
+  };
+  type PreviewContractFixture = {
+    success: true;
+    data: Record<string, unknown> & {
+      items: PreviewItemFixture[];
+      nextCursor: unknown;
+    };
+  };
+
+  function previewFixture(): PreviewContractFixture {
+    return structuredClone(catalogQuestionPreviewContract) as unknown as PreviewContractFixture;
+  }
+
+  async function requestPreviewWith(fixture: PreviewContractFixture): Promise<unknown> {
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/questions`, () => HttpResponse.json(fixture)),
+    );
+    return cbtApi.listQuestionPreviews({ paperId: 41 });
+  }
+
+  it.each([
+    [
+      'an unknown page key',
+      (fixture: PreviewContractFixture) => {
+        fixture.data.debug = true;
+      },
+    ],
+    [
+      'a missing page key',
+      (fixture: PreviewContractFixture) => {
+        delete fixture.data.nextCursor;
+      },
+    ],
+    [
+      'an unknown question key',
+      (fixture: PreviewContractFixture) => {
+        fixture.data.items[0]!.answer = 1;
+      },
+    ],
+    [
+      'a missing question key',
+      (fixture: PreviewContractFixture) => {
+        delete fixture.data.items[0]!.printAllowed;
+      },
+    ],
+    [
+      'an unknown subject key',
+      (fixture: PreviewContractFixture) => {
+        fixture.data.items[0]!.subject.code = 'core';
+      },
+    ],
+    [
+      'a missing subject key',
+      (fixture: PreviewContractFixture) => {
+        delete fixture.data.items[0]!.subject.name;
+      },
+    ],
+    [
+      'an unknown choice key',
+      (fixture: PreviewContractFixture) => {
+        fixture.data.items[0]!.choices[0]!.correct = true;
+      },
+    ],
+    [
+      'a missing choice key',
+      (fixture: PreviewContractFixture) => {
+        delete fixture.data.items[0]!.choices[0]!.content;
+      },
+    ],
+    [
+      'a missing asset key',
+      (fixture: PreviewContractFixture) => {
+        delete fixture.data.items[0]!.assets[0]!.alt;
+      },
+    ],
+  ])('rejects a question preview with %s', async (_name, mutate) => {
+    const fixture = previewFixture();
+    mutate(fixture);
+
+    await expect(requestPreviewWith(fixture)).rejects.toThrow(CbtContractError);
+  });
+
+  it.each([
+    [
+      'a zero question ID',
+      (item: PreviewItemFixture) => {
+        item.questionId = 0;
+      },
+    ],
+    [
+      'an unsafe revision ID',
+      (item: PreviewItemFixture) => {
+        item.questionRevisionId = Number.MAX_SAFE_INTEGER + 1;
+      },
+    ],
+    [
+      'a string paper ID',
+      (item: PreviewItemFixture) => {
+        item.paperId = '41';
+      },
+    ],
+    [
+      'a negative subject ID',
+      (item: PreviewItemFixture) => {
+        item.subject.id = -1;
+      },
+    ],
+    [
+      'a zero subject order',
+      (item: PreviewItemFixture) => {
+        item.subject.order = 0;
+      },
+    ],
+    [
+      'a fractional sequence',
+      (item: PreviewItemFixture) => {
+        item.sequence = 1.5;
+      },
+    ],
+    [
+      'a zero choice ID',
+      (item: PreviewItemFixture) => {
+        item.choices[0]!.id = 0;
+      },
+    ],
+    [
+      'a zero choice number',
+      (item: PreviewItemFixture) => {
+        item.choices[0]!.choiceNo = 0;
+      },
+    ],
+  ])('rejects a question preview with %s', async (_name, mutate) => {
+    const fixture = previewFixture();
+    mutate(fixture.data.items[0]!);
+
+    await expect(requestPreviewWith(fixture)).rejects.toThrow();
+  });
+
+  it.each([
+    [
+      'only one choice',
+      (item: PreviewItemFixture) => {
+        item.choices = [item.choices[0]!];
+      },
+    ],
+    [
+      'duplicate choice IDs',
+      (item: PreviewItemFixture) => {
+        item.choices[1]!.id = item.choices[0]!.id;
+      },
+    ],
+    [
+      'duplicate choice numbers',
+      (item: PreviewItemFixture) => {
+        item.choices[1]!.choiceNo = item.choices[0]!.choiceNo;
+      },
+    ],
+    [
+      'an out-of-range choice number',
+      (item: PreviewItemFixture) => {
+        item.choices[1]!.choiceNo = 3;
+      },
+    ],
+    [
+      'a non-boolean printAllowed',
+      (item: PreviewItemFixture) => {
+        item.printAllowed = 1;
+      },
+    ],
+  ])('rejects a question preview with %s before selection', async (_name, mutate) => {
+    const fixture = previewFixture();
+    mutate(fixture.data.items[0]!);
+
+    await expect(requestPreviewWith(fixture)).rejects.toThrow(CbtContractError);
+  });
+
   it.each([
     ['external absolute URL', { url: 'https://evil.example/asset.png' }],
     ['protocol-relative URL', { url: '//evil.example/asset.png' }],

@@ -4,7 +4,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { platformAuthContract } from '../config/platformAuthContract';
 import { ApiError } from './apiError';
-import { clearIdempotencyKey, getOrCreateIdempotencyKey } from './idempotency';
+import {
+  MAX_IDEMPOTENCY_OPERATION_KEY_LENGTH,
+  clearIdempotencyKey,
+  clearIdempotencyKeyIfMatches,
+  getOrCreateIdempotencyKey,
+} from './idempotency';
 import { httpRequest, setRequiredUnauthorizedHandler } from './httpClient';
 
 const API_BASE_URL = 'http://localhost:10000';
@@ -325,5 +330,36 @@ describe('idempotency keys', () => {
     clearIdempotencyKey('attempt:create:catalog-1');
 
     expect(getOrCreateIdempotencyKey('attempt:create:catalog-1')).not.toBe(first);
+  });
+
+  it('stores a bounded canonical printable identity and clears only its exact UUID', () => {
+    const firstUuid = '11111111-1111-4111-8111-111111111111';
+    const secondUuid = '22222222-2222-4222-8222-222222222222';
+    vi.spyOn(window.crypto, 'randomUUID')
+      .mockReturnValueOnce(firstUuid)
+      .mockReturnValueOnce(secondUuid);
+    const operation = `printable:create:${'x'.repeat(4_096)}`;
+
+    expect(getOrCreateIdempotencyKey(operation)).toBe(firstUuid);
+    expect(
+      clearIdempotencyKeyIfMatches(
+        operation,
+        '33333333-3333-4333-8333-333333333333',
+      ),
+    ).toBe(false);
+    expect(getOrCreateIdempotencyKey(operation)).toBe(firstUuid);
+    expect(clearIdempotencyKeyIfMatches(operation, firstUuid)).toBe(true);
+    expect(getOrCreateIdempotencyKey(operation)).toBe(secondUuid);
+  });
+
+  it('rejects an operation identity beyond the bounded canonical request limit', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    expect(() =>
+      getOrCreateIdempotencyKey(
+        'x'.repeat(MAX_IDEMPOTENCY_OPERATION_KEY_LENGTH + 1),
+      ),
+    ).toThrow('Idempotency operation key is invalid');
+    expect(setItem).not.toHaveBeenCalled();
   });
 });

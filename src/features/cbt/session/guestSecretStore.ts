@@ -17,6 +17,7 @@ export interface GuestSecretStore {
   putPrintable(id: number, token: string, expiresAt: ISO8601): void;
   getPrintable(id: number): StoredGuestSecret | null;
   removePrintable(id: number): void;
+  removePrintableIfMatches(id: number, expected: StoredGuestSecret): boolean;
   pruneExpired(now: Date): void;
 }
 
@@ -96,6 +97,36 @@ function remove(storageKey: string, id: number): void {
   writeSecrets(storageKey, secrets);
 }
 
+function removeIfMatches(
+  storageKey: string,
+  id: number,
+  expected: StoredGuestSecret,
+): boolean {
+  const resourceId = requirePositiveCbtId(id, 'resourceId');
+  if (
+    expected === null ||
+    typeof expected !== 'object' ||
+    typeof expected.token !== 'string' ||
+    !validExpiration(expected.expiresAt)
+  ) {
+    throw new Error('Guest secret is invalid');
+  }
+
+  const secrets = readSecrets(storageKey);
+  const current = secrets[String(resourceId)];
+  if (
+    current === undefined ||
+    current.token !== expected.token ||
+    current.expiresAt !== expected.expiresAt
+  ) {
+    return false;
+  }
+
+  delete secrets[String(resourceId)];
+  writeSecrets(storageKey, secrets);
+  return true;
+}
+
 function prune(storageKey: string, now: Date): void {
   const nowMillis = now.getTime();
   if (!Number.isFinite(nowMillis)) throw new Error('Prune time is invalid');
@@ -124,6 +155,9 @@ export const guestSecretStore: GuestSecretStore = {
   },
   removePrintable(id) {
     remove(PRINTABLE_KEY, id);
+  },
+  removePrintableIfMatches(id, expected) {
+    return removeIfMatches(PRINTABLE_KEY, id, expected);
   },
   pruneExpired(now) {
     prune(ATTEMPT_KEY, now);

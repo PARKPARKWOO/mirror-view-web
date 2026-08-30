@@ -98,6 +98,36 @@ describe('account wrong answers', () => {
     expect(screen.queryByRole('button', { name: '선택 문항 다시 풀기' })).toBeNull();
   });
 
+  it('opens the WRONG builder through one exact same-origin route in explicit active selection order', async () => {
+    vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({
+      items: wrongAnswerContract.data.items as never,
+      nextCursor: null,
+    });
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+
+    const first = await screen.findByRole('checkbox', { name: /Which option is correct/ });
+    const second = screen.getByRole('checkbox', { name: /Choose the second answer/ });
+    fireEvent.click(first);
+    fireEvent.click(second);
+    fireEvent.click(first);
+    fireEvent.click(first);
+
+    const entry = screen.getByRole('link', { name: '선택 오답 인쇄 구성' });
+    expect(entry).toHaveAttribute(
+      'href',
+      '/cbt/print-builder?type=WRONG&questionIds=502,501',
+    );
+    expect(entry).not.toHaveAttribute('target');
+    expect(entry.getAttribute('href')).not.toMatch(/^(?:https?:)?\/\//);
+
+    fireEvent.click(entry);
+    await waitForRouterIdle(router);
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
+    expect(router.state.location.search).toBe('?type=WRONG&questionIds=502,501');
+    expect(await screen.findByRole('heading', { name: '인쇄 구성' })).toBeVisible();
+  });
+
   it('adopts resolve response, prevents duplicate resolve, and preserves unrelated selection', async () => {
     const rows = wrongAnswerContract.data.items;
     const list = vi.spyOn(cbtApi, 'listWrongAnswers').mockResolvedValue({ items: rows as never, nextCursor: null });

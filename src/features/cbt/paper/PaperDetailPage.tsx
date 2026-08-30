@@ -136,6 +136,7 @@ export function PaperDetailPage({ onStartAttempt = ignoreStartAttempt }: PaperDe
             examAvailable={paper.examAvailable}
             onStart={onStartAttempt}
           />
+          <Link to={`/cbt/print-builder?type=FULL_PAPER&paperId=${paper.id}`}>인쇄 구성</Link>
         </>
       ) : null}
     </main>

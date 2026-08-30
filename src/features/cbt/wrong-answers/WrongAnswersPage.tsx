@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { ApiError } from '../../../app/api/apiError';
 import { clearIdempotencyKey, getOrCreateIdempotencyKey } from '../../../app/api/idempotency';
@@ -229,6 +229,7 @@ export function WrongAnswersPage() {
       {viewCurrent && retryState === 'fresh-key' ? <><p role="alert">새 요청으로 다시 확인해 주세요.</p><button type="button" onClick={submitSelection}>새 요청 키로 다시 시도</button></> : null}
       {viewCurrent && retryState === 'rejected' ? <p role="alert">선택한 문항으로 재응시를 만들 수 없습니다.</p> : null}
       {viewCurrent && retryState === 'approved' && retryApproval ? <section aria-label="재응시 생성 결과"><p>포함 {retryApproval.included}개, 제외 {retryApproval.excluded}개</p><button type="button" onClick={() => continueRetry(retryApproval)}>재응시 계속하기</button></section> : null}
+      {visibleSelection.length > 0 ? <Link to={`/cbt/print-builder?type=WRONG&questionIds=${visibleSelection.join(',')}`}>선택 오답 인쇄 구성</Link> : null}
     </main>
   );
 }

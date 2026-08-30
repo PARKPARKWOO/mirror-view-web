@@ -9,6 +9,11 @@
 }
 
 .cbt-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
   padding: 1rem 1.5rem;
   background: #ffffff;
   border-bottom: 1px solid #e2e8f0;
@@ -17,6 +22,11 @@
 .cbt-brand {
   color: inherit;
   font-weight: 700;
+}
+
+.cbt-primary-actions {
+  display: flex;
+  flex-shrink: 0;
 }
 
 .cbt-page {

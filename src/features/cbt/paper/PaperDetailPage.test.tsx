@@ -229,6 +229,29 @@ describe('public paper detail', () => {
     expect(document.body.textContent).not.toContain('printAllowed');
   });
 
+  it('opens the FULL_PAPER builder through one exact same-origin route without a catalog permission hint', async () => {
+    vi.spyOn(cbtApi, 'getPaper').mockResolvedValue(paperFixture);
+    const { router } = renderAppAt('/cbt/papers/41');
+    await waitForRouterIdle(router);
+
+    const entry = within(await screen.findByRole('main')).getByRole('link', {
+      name: '인쇄 구성',
+    });
+    expect(entry).toHaveAttribute(
+      'href',
+      '/cbt/print-builder?type=FULL_PAPER&paperId=41',
+    );
+    expect(entry).not.toHaveAttribute('target');
+    expect(entry.getAttribute('href')).not.toMatch(/^(?:https?:)?\/\//);
+    expect(document.body.textContent).not.toContain('printAllowed');
+
+    fireEvent.click(entry);
+    await waitForRouterIdle(router);
+    expect(router.state.location.pathname).toBe('/cbt/print-builder');
+    expect(router.state.location.search).toBe('?type=FULL_PAPER&paperId=41');
+    expect(await screen.findByRole('heading', { name: '인쇄 구성' })).toBeVisible();
+  });
+
   it('keeps the public page independent from login before the user starts', async () => {
     vi.spyOn(cbtApi, 'getPaper').mockResolvedValue(paperFixture);
     const createAttempt = vi.spyOn(cbtApi, 'createAttempt');

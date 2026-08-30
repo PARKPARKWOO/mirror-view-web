@@ -1,4 +1,5 @@
 import { requirePositiveCbtId } from './cbtId';
+import { isCanonicalUtcInstant } from './isoInstant';
 
 export type ISO8601 = string;
 export type ExamCategory = 'PUBLIC_SERVICE' | 'CERTIFICATION';
@@ -7,6 +8,40 @@ export type AttemptSourceType = 'PAPER' | 'WRONG_RETRY';
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED';
 export type AnswerOutcome = 'CORRECT' | 'INCORRECT' | 'OMITTED';
 export type ControlledAssetMimeType = 'image/png' | 'image/jpeg' | 'image/webp';
+export type AnswerMode = 'QUESTIONS_ONLY' | 'SEPARATE_ANSWER_KEY' | 'ANSWER_AND_EXPLANATION';
+
+export interface PrintOptions {
+  showSource: boolean;
+  showPageNumber: boolean;
+  shuffleChoices: boolean;
+  showWorkingSpace: boolean;
+  showUserAnswer: boolean;
+}
+
+interface PrintableBase {
+  answerMode: AnswerMode;
+  options: PrintOptions;
+}
+
+export type PrintableSetCreateRequest =
+  | (PrintableBase & { type: 'FULL_PAPER'; paperId: number })
+  | (PrintableBase & {
+      type: 'RANDOM';
+      examSlug: string;
+      subjectIds: number[];
+      years: number[];
+      rounds: string[];
+      questionCount: number;
+    })
+  | (PrintableBase & { type: 'MANUAL'; questionIds: number[] });
+export type WrongPrintableSetCreateRequest = PrintableBase & { questionIds: number[] };
+
+export interface PrintableSetCreated {
+  printableSetId: number;
+  expiresAt: ISO8601;
+  questionCount: number;
+  guestToken: string | null;
+}
 
 export interface CursorPage<T> {
   items: T[];
@@ -374,6 +409,15 @@ function parseQuestionPreview(value: unknown): QuestionPreview {
     'sourceDisplay',
     'printAllowed',
   ]);
+  const choices = requireArray(question.choices, parseChoice);
+  if (
+    choices.length < 2 ||
+    new Set(choices.map((choice) => choice.id)).size !== choices.length ||
+    new Set(choices.map((choice) => choice.choiceNo)).size !== choices.length ||
+    choices.some((choice) => choice.choiceNo > choices.length)
+  ) {
+    throw new CbtContractError('CBT_PREVIEW_CHOICES_INVALID');
+  }
   return {
     questionId: requirePositiveCbtId(question.questionId, 'questionId'),
     questionRevisionId: requirePositiveCbtId(question.questionRevisionId, 'questionRevisionId'),
@@ -383,7 +427,7 @@ function parseQuestionPreview(value: unknown): QuestionPreview {
     subject: parseSubject(question.subject),
     sequence: requirePositiveCbtId(question.sequence, 'sequence'),
     bodyPreview: requireString(question.bodyPreview),
-    choices: requireArray(question.choices, parseChoice),
+    choices,
     assets: requireArray(question.assets, requireControlledAsset),
     sourceDisplay: requireString(question.sourceDisplay),
     printAllowed: requireBoolean(question.printAllowed),
@@ -693,5 +737,27 @@ export function parseWrongRetryCreated(value: unknown): WrongRetryCreated {
     attemptId: requirePositiveCbtId(created.attemptId, 'attemptId'),
     includedCount: requireInteger(created.includedCount),
     excludedCount: requireInteger(created.excludedCount),
+  };
+}
+
+export function parsePrintableSetCreated(value: unknown): PrintableSetCreated {
+  const created = requireRecord(value);
+  requireExactKeys(created, ['printableSetId', 'expiresAt', 'questionCount', 'guestToken']);
+  const expiresAt = requireString(created.expiresAt);
+  const expiresAtMillis = Date.parse(expiresAt);
+  if (
+    !isCanonicalUtcInstant(expiresAt) ||
+    !Number.isFinite(expiresAtMillis) ||
+    expiresAtMillis <= Date.now()
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_EXPIRY_INVALID');
+  }
+  const questionCount = requireInteger(created.questionCount, 1);
+  if (questionCount > 200) throw new CbtContractError('CBT_PRINTABLE_COUNT_INVALID');
+  return {
+    printableSetId: requirePositiveCbtId(created.printableSetId, 'printableSetId'),
+    expiresAt,
+    questionCount,
+    guestToken: requireNullableString(created.guestToken),
   };
 }

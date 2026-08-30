@@ -30,6 +30,24 @@ describe('guestSecretStore', () => {
     expect(window.sessionStorage.getItem(PRINTABLE_KEY)).not.toContain('attempt-secret');
   });
 
+  it('compare-removes only the exact printable secret snapshot', () => {
+    const first = {
+      token: 'first-print-secret',
+      expiresAt: '2026-08-02T00:00:00Z',
+    };
+    const newer = {
+      token: 'newer-print-secret',
+      expiresAt: '2026-08-03T00:00:00Z',
+    };
+    guestSecretStore.putPrintable(41, first.token, first.expiresAt);
+    guestSecretStore.putPrintable(41, newer.token, newer.expiresAt);
+
+    expect(guestSecretStore.removePrintableIfMatches(41, first)).toBe(false);
+    expect(guestSecretStore.getPrintable(41)).toEqual(newer);
+    expect(guestSecretStore.removePrintableIfMatches(41, newer)).toBe(true);
+    expect(guestSecretStore.getPrintable(41)).toBeNull();
+  });
+
   it.each([
     '2026-08-12T00:00:00Z',
     '2024-02-29T23:59:59.1Z',
