@@ -62,6 +62,11 @@ function deferred<T>() {
 
 beforeEach(() => {
   window.sessionStorage.clear();
+  // Creation tests stop at the print-route handoff. Keep the newly mounted
+  // print page pending so these tests do not issue an unrelated preview GET.
+  vi.spyOn(cbtApi, 'getPrintablePreview').mockReturnValue(
+    new Promise<never>(() => undefined),
+  );
   let sequence = 1;
   vi.spyOn(window.crypto, 'randomUUID').mockImplementation(() => {
     const suffix = String(sequence).padStart(12, '0');
