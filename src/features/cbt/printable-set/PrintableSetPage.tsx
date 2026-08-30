@@ -37,6 +37,7 @@ type PrintableLoadState =
   | {
       phase: 'ready';
       ownerKey: string;
+      generation: number;
       preview: PrintablePreview;
       fontsReady: boolean;
       printing: boolean;
@@ -49,7 +50,6 @@ interface PrintableLoadOperation {
   ownerKey: string;
   controller: AbortController;
   secret: StoredGuestSecret | null;
-  fontsReady: boolean;
   terminal: boolean;
 }
 
@@ -72,15 +72,19 @@ function parsePrintableSetRouteId(rawId: string | undefined): ParsedPrintableSet
 }
 
 function fontReadiness(): Promise<void> {
-  if (document.fonts === undefined) return Promise.resolve();
-  return Promise.resolve(document.fonts.ready).then(() => undefined);
+  const fonts = document.fonts;
+  if (fonts === undefined) return Promise.resolve();
+  return Promise.resolve(fonts.ready).then(() => undefined);
 }
 
-function waitUntilLoaded(image: HTMLImageElement, signal: AbortSignal): Promise<void> {
+function waitUntilLoaded(
+  image: HTMLImageElement,
+  signal: AbortSignal,
+): Promise<'complete' | 'loaded'> {
   image.loading = 'eager';
-  if (image.complete) return Promise.resolve();
+  if (image.complete) return Promise.resolve('complete');
 
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<'loaded'>((resolve, reject) => {
     const clean = () => {
       image.removeEventListener('load', onLoad);
       image.removeEventListener('error', onError);
@@ -88,7 +92,7 @@ function waitUntilLoaded(image: HTMLImageElement, signal: AbortSignal): Promise<
     };
     const onLoad = () => {
       clean();
-      resolve();
+      resolve('loaded');
     };
     const onError = () => {
       clean();
@@ -136,10 +140,13 @@ async function waitForPrintImages(
 ): Promise<void> {
   const images = Array.from(container.querySelectorAll('img'));
   await Promise.all(images.map(async (image) => {
-    await waitUntilLoaded(image, signal);
+    const readiness = await waitUntilLoaded(image, signal);
     if (typeof image.decode === 'function') {
       await abortable(image.decode(), signal);
+      return;
     }
+    if (readiness === 'loaded' || image.naturalWidth > 0) return;
+    throw new Error('PRINT_IMAGE_NOT_DECODED');
   }));
 }
 
@@ -222,7 +229,6 @@ function PrintableSetContent({ printableSetId }: { printableSetId: number }) {
       ownerKey,
       controller: new AbortController(),
       secret: null,
-      fontsReady: false,
       terminal: false,
     };
     generationRef.current = operation.generation;
@@ -255,32 +261,6 @@ function PrintableSetContent({ printableSetId }: { printableSetId: number }) {
 
       if (!ownsOperation(operation)) return;
 
-      let fonts: Promise<void>;
-      try {
-        fonts = fontReadiness();
-      } catch {
-        failWithError(false);
-        return;
-      }
-
-      void fonts.then(
-        () => {
-          if (!ownsOperation(operation)) return;
-          operation.fontsReady = true;
-          setLoadState((current) => {
-            if (
-              !ownsOperation(operation) ||
-              current.phase !== 'ready' ||
-              current.ownerKey !== ownerKey
-            ) {
-              return current;
-            }
-            return { ...current, fontsReady: true };
-          });
-        },
-        () => failWithError(false),
-      );
-
       try {
         const value = await cbtApi.getPrintablePreview(
           printableSetId,
@@ -291,8 +271,9 @@ function PrintableSetContent({ printableSetId }: { printableSetId: number }) {
         setLoadState({
           phase: 'ready',
           ownerKey,
+          generation: operation.generation,
           preview: value,
-          fontsReady: operation.fontsReady,
+          fontsReady: false,
           printing: false,
           imageError: false,
         });
@@ -373,6 +354,64 @@ function PrintableSetContent({ printableSetId }: { printableSetId: number }) {
       image.loading = 'eager';
     });
   }, [visibleLoadState]);
+
+  useEffect(() => {
+    if (
+      visibleLoadState.phase !== 'ready' ||
+      visibleLoadState.fontsReady
+    ) {
+      return;
+    }
+    const committedDocument = documentRef.current?.querySelector('.print-document');
+    if (committedDocument === null || committedDocument === undefined) return;
+    const operation = operationRef.current;
+    if (
+      operation === null ||
+      operation.generation !== visibleLoadState.generation ||
+      !ownsOperation(operation)
+    ) {
+      return;
+    }
+
+    let active = true;
+    const failFontReadiness = () => {
+      if (!active || !ownsOperation(operation)) return;
+      operation.terminal = true;
+      operation.controller.abort();
+      setLoadState({ phase: 'error', ownerKey, invalidResponse: false });
+    };
+
+    let fonts: Promise<void>;
+    try {
+      fonts = fontReadiness();
+    } catch {
+      failFontReadiness();
+      return;
+    }
+
+    void fonts.then(
+      () => {
+        if (!active || !ownsOperation(operation)) return;
+        setLoadState((current) => {
+          if (
+            !active ||
+            !ownsOperation(operation) ||
+            current.phase !== 'ready' ||
+            current.ownerKey !== ownerKey ||
+            current.generation !== operation.generation
+          ) {
+            return current;
+          }
+          return { ...current, fontsReady: true };
+        });
+      },
+      failFontReadiness,
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [ownerKey, visibleLoadState]);
 
   async function printDocument(): Promise<void> {
     if (

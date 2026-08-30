@@ -14,13 +14,13 @@ function SeparateAnswerKey({
   return (
     <section className="answer-section" aria-labelledby="print-answer-key-title">
       <h2 id="print-answer-key-title">정답표</h2>
-      <ol className="answer-list">
+      <div className="answer-list" role="list">
         {answers.map((answer) => (
-          <li key={answer.sequence}>
+          <p key={answer.sequence} role="listitem">
             {`${answer.sequence}번 문제 정답: ${answer.correctChoiceNo}번`}
-          </li>
+          </p>
         ))}
-      </ol>
+      </div>
     </section>
   );
 }
@@ -35,9 +35,9 @@ function ExplanationAnswerKey({
   return (
     <section className="answer-section" aria-labelledby="print-explanations-title">
       <h2 id="print-explanations-title">정답 및 해설</h2>
-      <ol className="explanation-list">
+      <div className="explanation-list" role="list">
         {answers.map((answer) => (
-          <li key={answer.sequence} className="print-explanation">
+          <article key={answer.sequence} className="print-explanation" role="listitem">
             <p>{`${answer.sequence}번 문제 정답: ${answer.correctChoiceNo}번`}</p>
             {answer.explanation === null ? null : (
               <p>{`해설: ${answer.explanation}`}</p>
@@ -45,9 +45,9 @@ function ExplanationAnswerKey({
             {showUserAnswer && answer.userChoiceNo !== null ? (
               <p>{`내가 선택한 답: ${answer.userChoiceNo}번`}</p>
             ) : null}
-          </li>
+          </article>
         ))}
-      </ol>
+      </div>
     </section>
   );
 }

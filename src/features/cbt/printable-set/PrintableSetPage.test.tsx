@@ -182,26 +182,37 @@ describe('PrintableSet route security boundary', () => {
     expect(document.querySelector('.print-document')).not.toBeInTheDocument();
   });
 
-  it('keeps a font failure terminal when the preview succeeds later', async () => {
-    const fonts = deferred<void>();
-    const pendingPreview = deferred<PrintablePreview>();
-    installFontsReady(fonts.promise);
+  it('keeps a post-commit font failure terminal and retries with a fresh wait', async () => {
+    const firstFonts = deferred<void>();
+    const secondFonts = deferred<void>();
+    let fontReadCount = 0;
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      get: () => ({ ready: fontReadCount++ === 0 ? firstFonts.promise : secondFonts.promise }),
+    });
     const getPreview = vi
       .spyOn(cbtApi, 'getPrintablePreview')
-      .mockReturnValue(pendingPreview.promise);
+      .mockResolvedValue(questionsOnly());
     renderAppAt('/cbt/print/71');
-    await waitFor(() => expect(getPreview).toHaveBeenCalledTimes(1));
+    const firstAction = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    expect(firstAction).toBeDisabled();
+    expect(fontReadCount).toBe(1);
     const signal = getPreview.mock.calls[0]?.[2];
 
-    await act(async () => fonts.reject(new Error('font internals')));
+    await act(async () => firstFonts.reject(new Error('font internals')));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '인쇄 세트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
     );
     expect(signal?.aborted).toBe(true);
 
-    await act(async () => pendingPreview.resolve(questionsOnly()));
-    expect(document.querySelector('.print-document')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '인쇄 / PDF로 저장' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    await waitFor(() => expect(getPreview).toHaveBeenCalledTimes(2));
+    const retryAction = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    expect(retryAction).toBeDisabled();
+    expect(fontReadCount).toBe(2);
+
+    await act(async () => secondFonts.resolve());
+    await waitFor(() => expect(retryAction).toBeEnabled());
   });
 });
 
@@ -244,6 +255,23 @@ describe('PrintDocument structural rendering', () => {
     expect(section).not.toHaveTextContent('내가 선택한 답');
   });
 
+  it('renders non-contiguous answer-key sequences exactly once without ordered-list markers', async () => {
+    const value = answerKey();
+    value.questions[0]!.sequence = 2;
+    value.questions[1]!.sequence = 10;
+    value.answerKey[0]!.sequence = 2;
+    value.answerKey[1]!.sequence = 10;
+    vi.spyOn(cbtApi, 'getPrintablePreview').mockResolvedValue(value);
+
+    renderAppAt('/cbt/print/71');
+
+    expect(await screen.findByRole('heading', { name: '정답표' })).toBeVisible();
+    const section = document.querySelector('.answer-section');
+    expect(section?.querySelector('ol')).not.toBeInTheDocument();
+    expect(section?.textContent?.match(/2번 문제/g)).toHaveLength(1);
+    expect(section?.textContent?.match(/10번 문제/g)).toHaveLength(1);
+  });
+
   it('renders explanations and gates nullable user answers with the server option', async () => {
     const withUserAnswer = explanations();
     const withoutUserAnswer = explanations();
@@ -268,6 +296,23 @@ describe('PrintDocument structural rendering', () => {
     expect(await screen.findByRole('heading', { name: '정답 및 해설' })).toBeVisible();
     expect(document.body).not.toHaveTextContent('내가 선택한 답:');
     expect(getPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders non-contiguous explanation sequences exactly once without ordered-list markers', async () => {
+    const value = explanations();
+    value.questions[0]!.sequence = 2;
+    value.questions[1]!.sequence = 10;
+    value.answers[0]!.sequence = 2;
+    value.answers[1]!.sequence = 10;
+    vi.spyOn(cbtApi, 'getPrintablePreview').mockResolvedValue(value);
+
+    renderAppAt('/cbt/print/71');
+
+    expect(await screen.findByRole('heading', { name: '정답 및 해설' })).toBeVisible();
+    const section = document.querySelector('.answer-section');
+    expect(section?.querySelector('ol')).not.toBeInTheDocument();
+    expect(section?.textContent?.match(/2번 문제/g)).toHaveLength(1);
+    expect(section?.textContent?.match(/10번 문제/g)).toHaveLength(1);
   });
 
   it('applies source, page-number, working-space options without reordering choices', async () => {
@@ -456,6 +501,37 @@ describe('PrintableSet errors and secret lifecycle', () => {
 });
 
 describe('explicit browser printing readiness', () => {
+  it('starts a fresh font wait only after the preview document is committed', async () => {
+    const pendingPreview = deferred<PrintablePreview>();
+    const committedFonts = deferred<void>();
+    let currentReadiness: Promise<void> = Promise.resolve();
+    let fontReadCount = 0;
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      get: () => {
+        fontReadCount += 1;
+        return { ready: currentReadiness };
+      },
+    });
+    const getPreview = vi
+      .spyOn(cbtApi, 'getPrintablePreview')
+      .mockReturnValue(pendingPreview.promise);
+    renderAppAt('/cbt/print/71');
+    await waitFor(() => expect(getPreview).toHaveBeenCalledTimes(1));
+
+    expect(screen.getByRole('status')).toHaveTextContent('인쇄 세트를 불러오는 중입니다.');
+    expect(fontReadCount).toBe(0);
+
+    currentReadiness = committedFonts.promise;
+    await act(async () => pendingPreview.resolve(questionsOnly()));
+    const action = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    expect(fontReadCount).toBe(1);
+    expect(action).toBeDisabled();
+
+    await act(async () => committedFonts.resolve());
+    await waitFor(() => expect(action).toBeEnabled());
+  });
+
   it('does not auto-print and stays disabled until both preview and fonts are ready', async () => {
     const fonts = deferred<void>();
     installFontsReady(fonts.promise);
@@ -533,6 +609,39 @@ describe('explicit browser printing readiness', () => {
     expect(screen.getByRole('button', { name: '인쇄 / PDF로 저장' })).toBeEnabled();
   });
 
+  it('blocks a complete image with no decode support and no decoded width', async () => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(0);
+    vi.spyOn(cbtApi, 'getPrintablePreview').mockResolvedValue(questionsOnly());
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    renderAppAt('/cbt/print/71');
+    const action = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    await waitFor(() => expect(action).toBeEnabled());
+
+    fireEvent.click(action);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '이미지를 준비하지 못해 인쇄를 시작할 수 없습니다.',
+    );
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it('accepts a complete image with a positive decoded width when decode is unavailable', async () => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(640);
+    vi.spyOn(cbtApi, 'getPrintablePreview').mockResolvedValue(questionsOnly());
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    renderAppAt('/cbt/print/71');
+    const action = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    await waitFor(() => expect(action).toBeEnabled());
+
+    fireEvent.click(action);
+
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  });
+
   it('does not let stale font readiness enable a newer route', async () => {
     const firstFonts = deferred<void>();
     const secondFonts = deferred<void>();
@@ -560,6 +669,22 @@ describe('explicit browser printing readiness', () => {
       screen.getByRole('button', { name: '인쇄 / PDF로 저장' }),
     ).toBeEnabled());
     expect(getPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores font readiness that completes after unmount', async () => {
+    const fonts = deferred<void>();
+    installFontsReady(fonts.promise);
+    vi.spyOn(cbtApi, 'getPrintablePreview').mockResolvedValue(questionsOnly());
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const view = renderAppAt('/cbt/print/71');
+    const action = await screen.findByRole('button', { name: '인쇄 / PDF로 저장' });
+    expect(action).toBeDisabled();
+
+    view.unmount();
+    await act(async () => fonts.resolve());
+
+    expect(print).not.toHaveBeenCalled();
+    expect(document.querySelector('.print-document')).not.toBeInTheDocument();
   });
 });
 
