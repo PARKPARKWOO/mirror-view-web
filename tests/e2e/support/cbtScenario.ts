@@ -114,8 +114,6 @@ export function anonymousSessionRoute(): CbtScenarioRoute {
       { success: false, code: 'UNAUTHORIZED', message: 'Authentication required.' },
       401,
     ),
-    minCalls: 1,
-    maxCalls: 2,
   };
 }
 
@@ -253,9 +251,27 @@ export async function installCbtScenario(
     await route.abort('blockedbyclient');
   });
 
-  page.on('websocket', (socket) => {
+  await page.routeWebSocket(/.*/, async (socket) => {
     const url = new URL(socket.url());
-    if (url.hostname !== '127.0.0.1') externalRequests += 1;
+    const queryKeys = [...url.searchParams.keys()];
+    const isViteSocket =
+      url.protocol === 'ws:' &&
+      url.hostname === '127.0.0.1' &&
+      url.port === '4173' &&
+      url.pathname === '/' &&
+      queryKeys.length === 1 &&
+      queryKeys[0] === 'token' &&
+      (url.searchParams.get('token')?.length ?? 0) > 0 &&
+      socket.protocols().length === 1 &&
+      socket.protocols()[0] === 'vite-hmr';
+
+    if (isViteSocket) {
+      socket.connectToServer();
+      return;
+    }
+
+    externalRequests += 1;
+    await socket.close({ code: 1008, reason: 'E2E_WS_REJECTED' });
   });
 
   await page.route('**/api/v1/**', async (route) => {

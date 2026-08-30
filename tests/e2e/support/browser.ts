@@ -34,13 +34,22 @@ export async function assertBrowserSurfaceHealthy(
 ): Promise<void> {
   const surface = await page.evaluate(() => ({
     bodyHasContent: document.body.innerText.trim().length > 0,
-    hasViteOverlay: document.querySelector('.vite-error-overlay') !== null,
+    hasErrorOverlay:
+      document.querySelector([
+        'vite-error-overlay',
+        '.vite-error-overlay',
+        '#webpack-dev-server-client-overlay',
+        'iframe#webpack-dev-server-client-overlay',
+        '[data-nextjs-dialog-overlay]',
+        '[data-nextjs-error-overlay]',
+        '[data-nextjs-error-dialog]',
+      ].join(',')) !== null,
     interactiveCount: document.querySelectorAll('a[href], button, input, select, textarea')
       .length,
   }));
   if (
     !surface.bodyHasContent ||
-    surface.hasViteOverlay ||
+    surface.hasErrorOverlay ||
     surface.interactiveCount === 0 ||
     state.browserErrorCount() !== 0
   ) {
