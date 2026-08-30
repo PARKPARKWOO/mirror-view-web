@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 import {
   crossExamQuestionPreviewContract,
@@ -23,12 +24,29 @@ import {
   attachA4Pdf,
   authenticatedSessionRoute,
   controlledPrintAssetRoute,
+  extractPdfText,
   waitForControlledPrintAsset,
 } from './printScenario';
 
 const START_TIME = '2026-08-11T00:00:00Z';
 const PRINTABLE_SET_ID = guestPrintableCreateContract.data.printableSetId;
 const PRINTABLE_TOKEN = guestPrintableCreateContract.data.guestToken;
+const PRINT_STYLES = readFileSync(
+  'src/features/cbt/printable-set/print.css',
+  'utf8',
+);
+
+function pageNumberEvidence(text: string) {
+  const numbers = [...text.matchAll(/페이지\s+(\d+)/g)].map((match) =>
+    Number(match[1]),
+  );
+  return {
+    numbers,
+    labelCount: text.match(/페이지/g)?.length ?? 0,
+    hasZero: numbers.includes(0),
+    pageCount: text.match(/\f/g)?.length ?? 0,
+  };
+}
 
 function guestPreviewRoute(id: string, maxCalls = 1): CbtScenarioRoute {
   return {
@@ -83,7 +101,15 @@ test('journey 6 builds a guest full-paper set and prints an A4 document once', a
   const printAction = page.getByRole('button', { name: '인쇄 / PDF로 저장' });
   await expect(printAction).toBeEnabled();
 
-  await attachA4Pdf(page, testInfo, 'journey-6-full-paper-a4.pdf');
+  const fullPaperPdf = await attachA4Pdf(
+    page,
+    testInfo,
+    'journey-6-full-paper-a4.pdf',
+  );
+  const fullPaperPages = pageNumberEvidence(fullPaperPdf.text);
+  expect(fullPaperPages.numbers).toEqual([1]);
+  expect(fullPaperPages.labelCount).toBe(1);
+  expect(fullPaperPages.hasZero).toBe(false);
   expect(await printCallCount(page)).toBe(0);
   await printAction.click();
   await expect.poll(() => printCallCount(page)).toBe(1);
@@ -232,7 +258,15 @@ test('journey 8 builds an authenticated wrong-answer set with explanations and p
   const printAction = page.getByRole('button', { name: '인쇄 / PDF로 저장' });
   await expect(printAction).toBeEnabled();
 
-  await attachA4Pdf(page, testInfo, 'journey-8-wrong-answer-a4.pdf');
+  const wrongAnswerPdf = await attachA4Pdf(
+    page,
+    testInfo,
+    'journey-8-wrong-answer-a4.pdf',
+  );
+  const wrongAnswerPages = pageNumberEvidence(wrongAnswerPdf.text);
+  expect(wrongAnswerPages.numbers).toEqual([1, 2]);
+  expect(wrongAnswerPages.labelCount).toBe(2);
+  expect(wrongAnswerPages.hasZero).toBe(false);
   expect(await printCallCount(page)).toBe(0);
   await printAction.click();
   await expect.poll(() => printCallCount(page)).toBe(1);
@@ -241,4 +275,60 @@ test('journey 8 builds an authenticated wrong-answer set with explanations and p
   expect(state.count('create-wrong-answer-set')).toBe(1);
   expect(state.count('preview-wrong-answer-set')).toBe(1);
   await assertPrintScenarioComplete(page, state);
+});
+
+test('regression guard keeps an unnumbered multi-page print document free of page labels', async ({
+  page,
+}, testInfo) => {
+  await page.setContent(`
+    <!doctype html>
+    <html lang="ko">
+      <head>
+        <meta charset="utf-8">
+        <style>${PRINT_STYLES}</style>
+      </head>
+      <body>
+        <article class="print-document">
+          <section>
+            <h1>번호 없는 문제지</h1>
+            <p>첫 번째 면</p>
+          </section>
+          <section class="answer-section">
+            <h2>두 번째 면</h2>
+            <p>번호 옵션이 꺼진 정적 문서</p>
+          </section>
+        </article>
+      </body>
+    </html>
+  `);
+
+  await expect(page.locator('.print-document')).toHaveCount(1);
+  await expect(page.locator('.print-document--numbered')).toHaveCount(0);
+  await expect(page.locator('.print-page-number')).toHaveCount(0);
+
+  const unnumberedPdf = await attachA4Pdf(
+    page,
+    testInfo,
+    'unnumbered-multi-page-a4.pdf',
+  );
+  const unnumberedPages = pageNumberEvidence(unnumberedPdf.text);
+  expect(unnumberedPages.pageCount).toBe(2);
+  expect(unnumberedPages.numbers).toEqual([]);
+  expect(unnumberedPages.labelCount).toBe(0);
+  expect(unnumberedPages.hasZero).toBe(false);
+});
+
+test('regression guard redacts PDF text extraction failures', async ({}, testInfo) => {
+  const privateMarker = 'opaque-private-marker';
+  let caught: unknown;
+  try {
+    await extractPdfText(testInfo.outputPath(`${privateMarker}.pdf`));
+  } catch (error) {
+    caught = error;
+  }
+
+  expect(caught).toBeInstanceOf(Error);
+  expect(String(caught)).toBe('Error: E2E_PDF_TEXT_UNAVAILABLE');
+  expect(String(caught)).not.toContain(privateMarker);
+  expect(String(caught)).not.toContain('pdftotext');
 });
