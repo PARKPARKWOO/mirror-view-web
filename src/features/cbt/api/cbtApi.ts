@@ -15,8 +15,10 @@ import {
   type PaperDetail,
   type PaperSummary,
   type PrintOptions,
+  type PrintablePreview,
   type PrintableSetCreateRequest,
   type PrintableSetCreated,
+  type PrintableSetMeta,
   type PracticeFeedback,
   type QuestionPreview,
   type SavedAnswer,
@@ -32,6 +34,8 @@ import {
   parseExamPage,
   parsePaperDetail,
   parsePaperPage,
+  parsePrintablePreview,
+  parsePrintableSetMeta,
   parsePrintableSetCreated,
   parsePracticeFeedback,
   parseQuestionPreviewPage,
@@ -349,6 +353,50 @@ export const cbtApi = {
       },
       parsePrintableSetCreated,
     );
+  },
+
+  async getPrintableSet(
+    id: number,
+    printableToken?: string,
+    signal?: AbortSignal,
+  ): Promise<PrintableSetMeta> {
+    const printableSetId = requirePositiveCbtId(id, 'printableSetId');
+    const set = await requestAndParse(
+      {
+        method: 'GET',
+        url: `/api/v1/cbt/printable-sets/${printableSetId}`,
+        authMode: 'OPTIONAL',
+        printableToken,
+        signal,
+      },
+      parsePrintableSetMeta,
+    );
+    if (set.printableSetId !== printableSetId) {
+      throw new CbtContractError('CBT_PRINTABLE_SET_MISMATCH');
+    }
+    return set;
+  },
+
+  async getPrintablePreview(
+    id: number,
+    printableToken?: string,
+    signal?: AbortSignal,
+  ): Promise<PrintablePreview> {
+    const printableSetId = requirePositiveCbtId(id, 'printableSetId');
+    const preview = await requestAndParse(
+      {
+        method: 'GET',
+        url: `/api/v1/cbt/printable-sets/${printableSetId}/preview`,
+        authMode: 'OPTIONAL',
+        printableToken,
+        signal,
+      },
+      parsePrintablePreview,
+    );
+    if (preview.set.printableSetId !== printableSetId) {
+      throw new CbtContractError('CBT_PRINTABLE_SET_MISMATCH');
+    }
+    return preview;
   },
 
   async listMyAttempts(

@@ -1061,3 +1061,570 @@ describe('cbtApi strict response parsing', () => {
     await expect(cbtApi.getAttempt(41, 'attempt-token')).rejects.toThrow(CbtContractError);
   });
 });
+
+describe('cbtApi printable read contracts and security boundary', () => {
+  type MutablePrintableFixture = {
+    success: true;
+    data: Record<string, unknown> & {
+      set: Record<string, unknown> & { options: Record<string, unknown> };
+      questions: Array<
+        Record<string, unknown> & {
+          choices: Array<Record<string, unknown>>;
+          assets: Array<Record<string, unknown>>;
+        }
+      >;
+      answerKey?: Array<Record<string, unknown>>;
+      answers?: Array<Record<string, unknown>>;
+    };
+  };
+
+  function printableFixture(
+    source: typeof printableQuestionsOnlyContract | typeof printableAnswerKeyContract | typeof printableExplanationsContract =
+      printableQuestionsOnlyContract,
+  ): MutablePrintableFixture {
+    return structuredClone(source) as unknown as MutablePrintableFixture;
+  }
+
+  async function requestPrintablePreviewWith(
+    fixture: MutablePrintableFixture,
+    requestedId = 71,
+  ): Promise<unknown> {
+    server.use(
+      http.get(
+        `${API_BASE_URL}/api/v1/cbt/printable-sets/${requestedId}/preview`,
+        () => HttpResponse.json(fixture),
+      ),
+    );
+    return cbtApi.getPrintablePreview(requestedId, 'opaque-printable-secret');
+  }
+
+  async function requestPrintableSetWith(
+    data: Record<string, unknown>,
+    requestedId = 71,
+  ): Promise<unknown> {
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/printable-sets/${requestedId}`, () =>
+        HttpResponse.json({ success: true, data })),
+    );
+    return cbtApi.getPrintableSet(requestedId, 'opaque-printable-secret');
+  }
+
+  it('parses metadata without treating a canonical server-owned expiry as a client clock decision', async () => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2099-01-01T00:00:00Z'));
+    const metadata = structuredClone(printableQuestionsOnlyContract.data.set) as unknown as Record<
+      string,
+      unknown
+    >;
+
+    await expect(requestPrintableSetWith(metadata)).resolves.toEqual(metadata);
+  });
+
+  it.each([
+    ['QUESTIONS_ONLY', printableQuestionsOnlyContract],
+    ['SEPARATE_ANSWER_KEY', printableAnswerKeyContract],
+    ['ANSWER_AND_EXPLANATION', printableExplanationsContract],
+  ] as const)('parses the byte-identical %s Backend preview fixture', async (_mode, fixture) => {
+    await expect(
+      requestPrintablePreviewWith(printableFixture(fixture)),
+    ).resolves.toEqual(fixture.data);
+  });
+
+  it.each([
+    ['metadata without a token', false, undefined],
+    ['metadata with a token', false, 'v1.X_/opaque+secret=='],
+    ['preview without a token', true, undefined],
+    ['preview with a token', true, 'v1.X_/opaque+secret=='],
+  ] as const)(
+    'sends exact OPTIONAL GET boundary for %s',
+    async (_name, preview, printableToken) => {
+      let capturedRequest: Request | undefined;
+      const suffix = preview ? '/preview' : '';
+      server.use(
+        http.get(
+          `${API_BASE_URL}/api/v1/cbt/printable-sets/71${suffix}`,
+          ({ request }) => {
+            capturedRequest = request.clone();
+            return HttpResponse.json(
+              preview
+                ? printableQuestionsOnlyContract
+                : { success: true, data: printableQuestionsOnlyContract.data.set },
+            );
+          },
+        ),
+      );
+
+      const result = preview
+        ? cbtApi.getPrintablePreview(71, printableToken)
+        : cbtApi.getPrintableSet(71, printableToken);
+      await expect(result).resolves.toBeDefined();
+
+      const request = capturedRequest!;
+      expect(request.method).toBe('GET');
+      expect(request.url).toBe(`${API_BASE_URL}/api/v1/cbt/printable-sets/71${suffix}`);
+      expect(new URL(request.url).search).toBe('');
+      expect(await request.text()).toBe('');
+      expect(request.headers.get('X-CBT-Printable-Token')).toBe(printableToken ?? null);
+      expect(request.headers.get('X-CBT-Attempt-Token')).toBeNull();
+      expect(request.headers.get('X-CBT-Installation-Id')).toBeNull();
+      expect(request.headers.get('Idempotency-Key')).toBeNull();
+      expect(request.headers.get('Authorization')).toBeNull();
+      if (printableToken !== undefined) expect(request.url).not.toContain(printableToken);
+    },
+  );
+
+  it.each([
+    ['metadata', false],
+    ['preview', true],
+  ] as const)('forwards an AbortSignal to the %s GET', async (_name, preview) => {
+    let requests = 0;
+    const controller = new AbortController();
+    controller.abort();
+    server.use(
+      http.get(`${API_BASE_URL}/api/v1/cbt/printable-sets/71*`, () => {
+        requests += 1;
+        return HttpResponse.json(printableQuestionsOnlyContract);
+      }),
+    );
+
+    const result = preview
+      ? cbtApi.getPrintablePreview(71, undefined, controller.signal)
+      : cbtApi.getPrintableSet(71, undefined, controller.signal);
+    await expect(result).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(requests).toBe(0);
+  });
+
+  it.each([
+    ['metadata', false],
+    ['preview', true],
+  ] as const)('rejects an unsafe requested printable ID before %s transport', async (_name, preview) => {
+    let requests = 0;
+    server.use(
+      http.all(`${API_BASE_URL}/api/v1/cbt/printable-sets/*`, () => {
+        requests += 1;
+        return HttpResponse.json(printableQuestionsOnlyContract);
+      }),
+    );
+
+    const result = preview
+      ? cbtApi.getPrintablePreview(0, 'secret')
+      : cbtApi.getPrintableSet(Number.MAX_SAFE_INTEGER + 1, 'secret');
+    await expect(result).rejects.toThrow(CbtRouteIdError);
+    expect(requests).toBe(0);
+  });
+
+  it.each([
+    ['metadata', false],
+    ['preview', true],
+  ] as const)('rejects a returned printable ID that differs from the requested %s ID', async (_name, preview) => {
+    const requestedId = 72;
+    const result = preview
+      ? requestPrintablePreviewWith(printableFixture(), requestedId)
+      : requestPrintableSetWith(
+          structuredClone(printableQuestionsOnlyContract.data.set) as unknown as Record<
+            string,
+            unknown
+          >,
+          requestedId,
+        );
+
+    await expect(result).rejects.toThrow(CbtContractError);
+  });
+
+  it.each([
+    [
+      'an unknown metadata key',
+      (set: Record<string, unknown>) => {
+        set.owner = 'GUEST';
+      },
+    ],
+    [
+      'a missing metadata key',
+      (set: Record<string, unknown>) => {
+        delete set.title;
+      },
+    ],
+    [
+      'a zero metadata ID',
+      (set: Record<string, unknown>) => {
+        set.printableSetId = 0;
+      },
+    ],
+    [
+      'an unsafe metadata ID',
+      (set: Record<string, unknown>) => {
+        set.printableSetId = Number.MAX_SAFE_INTEGER + 1;
+      },
+    ],
+    [
+      'an unknown printable type',
+      (set: Record<string, unknown>) => {
+        set.type = 'CUSTOM';
+      },
+    ],
+    [
+      'an unknown answer mode',
+      (set: Record<string, unknown>) => {
+        set.answerMode = 'INLINE';
+      },
+    ],
+    [
+      'a non-string title',
+      (set: Record<string, unknown>) => {
+        set.title = 71;
+      },
+    ],
+    [
+      'an unknown option',
+      (set: Record<string, unknown>) => {
+        (set.options as Record<string, unknown>).seed = 1;
+      },
+    ],
+    [
+      'a missing option',
+      (set: Record<string, unknown>) => {
+        delete (set.options as Record<string, unknown>).showSource;
+      },
+    ],
+    [
+      'a non-boolean option',
+      (set: Record<string, unknown>) => {
+        (set.options as Record<string, unknown>).showPageNumber = 1;
+      },
+    ],
+    [
+      'a zero question count',
+      (set: Record<string, unknown>) => {
+        set.questionCount = 0;
+      },
+    ],
+    [
+      'a fractional question count',
+      (set: Record<string, unknown>) => {
+        set.questionCount = 1.5;
+      },
+    ],
+    [
+      'a question count above the frozen set maximum',
+      (set: Record<string, unknown>) => {
+        set.questionCount = 201;
+      },
+    ],
+    [
+      'an unsafe question count',
+      (set: Record<string, unknown>) => {
+        set.questionCount = Number.MAX_SAFE_INTEGER + 1;
+      },
+    ],
+    [
+      'an impossible UTC expiry',
+      (set: Record<string, unknown>) => {
+        set.expiresAt = '2026-02-30T00:00:00Z';
+      },
+    ],
+    [
+      'an offset expiry',
+      (set: Record<string, unknown>) => {
+        set.expiresAt = '2026-08-12T09:00:00+09:00';
+      },
+    ],
+    [
+      'a UTC expiry with excessive precision',
+      (set: Record<string, unknown>) => {
+        set.expiresAt = '2026-08-12T00:00:00.1234567890Z';
+      },
+    ],
+  ])('rejects PrintableSet metadata with %s', async (_name, mutate) => {
+    const metadata = structuredClone(printableQuestionsOnlyContract.data.set) as unknown as Record<
+      string,
+      unknown
+    >;
+    mutate(metadata);
+
+    await expect(requestPrintableSetWith(metadata)).rejects.toThrow();
+  });
+
+  it('accepts canonical fractional UTC metadata without inventing a wall-clock or precision rewrite', async () => {
+    const metadata = structuredClone(printableQuestionsOnlyContract.data.set) as unknown as Record<
+      string,
+      unknown
+    >;
+    metadata.expiresAt = '2026-08-12T00:00:00.123456789Z';
+
+    await expect(requestPrintableSetWith(metadata)).resolves.toEqual(metadata);
+  });
+
+  it.each([
+    [
+      'an unknown root key',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.debug = true;
+      },
+    ],
+    [
+      'a missing root key',
+      (fixture: MutablePrintableFixture) => {
+        delete fixture.data.questions;
+      },
+    ],
+    [
+      'an answer-bearing field in QUESTIONS_ONLY',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey = [];
+      },
+    ],
+    [
+      'a root shape that does not match its answer mode',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.set.answerMode = 'SEPARATE_ANSWER_KEY';
+      },
+    ],
+    [
+      'a question-count mismatch',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.set.questionCount = 3;
+      },
+    ],
+    [
+      'a duplicate question ID',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[1]!.questionId = fixture.data.questions[0]!.questionId;
+      },
+    ],
+    [
+      'a duplicate revision ID',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[1]!.questionRevisionId =
+          fixture.data.questions[0]!.questionRevisionId;
+      },
+    ],
+    [
+      'a duplicate sequence',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[1]!.sequence = fixture.data.questions[0]!.sequence;
+      },
+    ],
+    [
+      'an unknown question key',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.answer = 1;
+      },
+    ],
+    [
+      'a missing nullable source key',
+      (fixture: MutablePrintableFixture) => {
+        delete fixture.data.questions[0]!.sourceDisplay;
+      },
+    ],
+    [
+      'a non-nullable-or-string source',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.sourceDisplay = 1;
+      },
+    ],
+    [
+      'a zero question sequence',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.sequence = 0;
+      },
+    ],
+    [
+      'an unsafe question ID',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.questionId = Number.MAX_SAFE_INTEGER + 1;
+      },
+    ],
+    [
+      'a fractional revision ID',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.questionRevisionId = 61.5;
+      },
+    ],
+    [
+      'a non-string subject',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.subjectName = null;
+      },
+    ],
+    [
+      'a non-string body',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.body = 1;
+      },
+    ],
+    [
+      'fewer than two choices',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices = [fixture.data.questions[0]!.choices[0]!];
+      },
+    ],
+    [
+      'duplicate choice IDs',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[1]!.id =
+          fixture.data.questions[0]!.choices[0]!.id;
+      },
+    ],
+    [
+      'duplicate choice numbers',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[1]!.choiceNo =
+          fixture.data.questions[0]!.choices[0]!.choiceNo;
+      },
+    ],
+    [
+      'a zero choice number',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[0]!.choiceNo = 0;
+      },
+    ],
+    [
+      'an unsafe choice number',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[0]!.choiceNo = Number.MAX_SAFE_INTEGER + 1;
+      },
+    ],
+    [
+      'an unknown choice key',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[0]!.correct = true;
+      },
+    ],
+    [
+      'a non-string choice body',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.questions[0]!.choices[0]!.content = 1;
+      },
+    ],
+  ])('rejects a printable preview with %s', async (_name, mutate) => {
+    const fixture = printableFixture();
+    mutate(fixture);
+
+    await expect(requestPrintablePreviewWith(fixture)).rejects.toThrow();
+  });
+
+  it('accepts nullable sourceDisplay while preserving server choice numbers', async () => {
+    const fixture = printableFixture(printableAnswerKeyContract);
+    fixture.data.questions[0]!.sourceDisplay = null;
+    fixture.data.questions[0]!.choices[0]!.choiceNo = 7;
+    fixture.data.answerKey![0]!.correctChoiceNo = 7;
+
+    await expect(requestPrintablePreviewWith(fixture)).resolves.toEqual(fixture.data);
+  });
+
+  it.each([
+    ['external absolute URL', { url: 'https://evil.example/asset.png' }],
+    ['protocol-relative URL', { url: '//evil.example/asset.png' }],
+    ['mismatched path ID', { url: '/api/v1/cbt/assets/82' }],
+    ['query', { url: '/api/v1/cbt/assets/81?raw=1' }],
+    ['fragment', { url: '/api/v1/cbt/assets/81#raw' }],
+    ['forbidden MIME', { mimeType: 'image/svg+xml' }],
+    ['private object key', { objectKey: 'private/key' }],
+    ['private digest', { digest: 'private-digest' }],
+    ['private scope', { scope: 'private-scope' }],
+  ])('rejects an entire printable preview asset with %s', async (_name, mutation) => {
+    const fixture = printableFixture();
+    Object.assign(fixture.data.questions[0]!.assets[0]!, mutation);
+
+    await expect(requestPrintablePreviewWith(fixture)).rejects.toThrow(CbtContractError);
+  });
+
+  it.each([
+    [
+      'a missing answerKey',
+      (fixture: MutablePrintableFixture) => {
+        delete fixture.data.answerKey;
+      },
+    ],
+    [
+      'an unknown answerKey key',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey![0]!.explanation = null;
+      },
+    ],
+    [
+      'an answerKey length mismatch',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey!.pop();
+      },
+    ],
+    [
+      'an answerKey sequence misalignment',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey![0]!.sequence = 2;
+      },
+    ],
+    [
+      'an answerKey choice not supplied for that question',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey![0]!.correctChoiceNo = 99;
+      },
+    ],
+    [
+      'a zero answerKey choice number',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answerKey![0]!.correctChoiceNo = 0;
+      },
+    ],
+  ])('rejects SEPARATE_ANSWER_KEY with %s', async (_name, mutate) => {
+    const fixture = printableFixture(printableAnswerKeyContract);
+    mutate(fixture);
+
+    await expect(requestPrintablePreviewWith(fixture)).rejects.toThrow(CbtContractError);
+  });
+
+  it.each([
+    [
+      'a missing nullable answer field',
+      (fixture: MutablePrintableFixture) => {
+        delete fixture.data.answers![0]!.explanation;
+      },
+    ],
+    [
+      'an unknown answer field',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![0]!.debug = true;
+      },
+    ],
+    [
+      'an answers length mismatch',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers!.pop();
+      },
+    ],
+    [
+      'an answer sequence misalignment',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![1]!.sequence = 1;
+      },
+    ],
+    [
+      'a correct choice not supplied for that question',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![0]!.correctChoiceNo = 99;
+      },
+    ],
+    [
+      'a user choice not supplied for that question',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![0]!.userChoiceNo = 99;
+      },
+    ],
+    [
+      'a zero user choice number',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![0]!.userChoiceNo = 0;
+      },
+    ],
+    [
+      'a non-null-or-string explanation',
+      (fixture: MutablePrintableFixture) => {
+        fixture.data.answers![0]!.explanation = 1;
+      },
+    ],
+  ])('rejects ANSWER_AND_EXPLANATION with %s', async (_name, mutate) => {
+    const fixture = printableFixture(printableExplanationsContract);
+    mutate(fixture);
+
+    await expect(requestPrintablePreviewWith(fixture)).rejects.toThrow(CbtContractError);
+  });
+});

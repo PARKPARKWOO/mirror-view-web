@@ -9,6 +9,7 @@ export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED';
 export type AnswerOutcome = 'CORRECT' | 'INCORRECT' | 'OMITTED';
 export type ControlledAssetMimeType = 'image/png' | 'image/jpeg' | 'image/webp';
 export type AnswerMode = 'QUESTIONS_ONLY' | 'SEPARATE_ANSWER_KEY' | 'ANSWER_AND_EXPLANATION';
+export type PrintableSetType = 'FULL_PAPER' | 'RANDOM' | 'MANUAL' | 'WRONG';
 
 export interface PrintOptions {
   showSource: boolean;
@@ -42,6 +43,62 @@ export interface PrintableSetCreated {
   questionCount: number;
   guestToken: string | null;
 }
+
+export interface PrintableSetMeta {
+  printableSetId: number;
+  type: PrintableSetType;
+  answerMode: AnswerMode;
+  title: string;
+  options: PrintOptions;
+  expiresAt: ISO8601;
+  questionCount: number;
+}
+
+export interface PrintQuestion {
+  sequence: number;
+  questionId: number;
+  questionRevisionId: number;
+  subjectName: string;
+  body: string;
+  choices: Choice[];
+  assets: ControlledAsset[];
+  sourceDisplay: string | null;
+}
+
+export interface PrintAnswer {
+  sequence: number;
+  correctChoiceNo: number;
+}
+
+export interface PrintExplanation extends PrintAnswer {
+  explanation: string | null;
+  userChoiceNo: number | null;
+}
+
+type PrintableMetaWithAnswerMode<TMode extends AnswerMode> = Omit<
+  PrintableSetMeta,
+  'answerMode'
+> & { answerMode: TMode };
+
+export type PrintablePreview =
+  | {
+      set: PrintableMetaWithAnswerMode<'QUESTIONS_ONLY'>;
+      questions: PrintQuestion[];
+      answerKey?: never;
+      answers?: never;
+    }
+  | {
+      set: PrintableMetaWithAnswerMode<'SEPARATE_ANSWER_KEY'>;
+      questions: PrintQuestion[];
+      answerKey: PrintAnswer[];
+      answers?: never;
+    }
+  | {
+      set: PrintableMetaWithAnswerMode<'ANSWER_AND_EXPLANATION'>;
+      questions: PrintQuestion[];
+      answerKey?: never;
+      answers: PrintExplanation[];
+    };
 
 export interface CursorPage<T> {
   items: T[];
@@ -759,5 +816,211 @@ export function parsePrintableSetCreated(value: unknown): PrintableSetCreated {
     expiresAt,
     questionCount,
     guestToken: requireNullableString(created.guestToken),
+  };
+}
+
+const printableSetTypes = new Set<PrintableSetType>([
+  'FULL_PAPER',
+  'RANDOM',
+  'MANUAL',
+  'WRONG',
+]);
+const printableAnswerModes = new Set<AnswerMode>([
+  'QUESTIONS_ONLY',
+  'SEPARATE_ANSWER_KEY',
+  'ANSWER_AND_EXPLANATION',
+]);
+
+function parsePrintableOptions(value: unknown): PrintOptions {
+  const options = requireRecord(value);
+  requireExactKeys(options, [
+    'showSource',
+    'showPageNumber',
+    'shuffleChoices',
+    'showWorkingSpace',
+    'showUserAnswer',
+  ]);
+  return {
+    showSource: requireBoolean(options.showSource),
+    showPageNumber: requireBoolean(options.showPageNumber),
+    shuffleChoices: requireBoolean(options.shuffleChoices),
+    showWorkingSpace: requireBoolean(options.showWorkingSpace),
+    showUserAnswer: requireBoolean(options.showUserAnswer),
+  };
+}
+
+export function parsePrintableSetMeta(value: unknown): PrintableSetMeta {
+  const set = requireRecord(value);
+  requireExactKeys(set, [
+    'printableSetId',
+    'type',
+    'answerMode',
+    'title',
+    'options',
+    'expiresAt',
+    'questionCount',
+  ]);
+  const expiresAt = requireString(set.expiresAt);
+  if (!isCanonicalUtcInstant(expiresAt)) {
+    throw new CbtContractError('CBT_PRINTABLE_EXPIRY_INVALID');
+  }
+  const questionCount = requireInteger(set.questionCount, 1);
+  if (questionCount > 200) {
+    throw new CbtContractError('CBT_PRINTABLE_COUNT_INVALID');
+  }
+  return {
+    printableSetId: requirePositiveCbtId(set.printableSetId, 'printableSetId'),
+    type: requireLiteral(set.type, printableSetTypes),
+    answerMode: requireLiteral(set.answerMode, printableAnswerModes),
+    title: requireString(set.title),
+    options: parsePrintableOptions(set.options),
+    expiresAt,
+    questionCount,
+  };
+}
+
+function parsePrintQuestion(value: unknown): PrintQuestion {
+  const question = requireRecord(value);
+  requireExactKeys(question, [
+    'sequence',
+    'questionId',
+    'questionRevisionId',
+    'subjectName',
+    'body',
+    'choices',
+    'assets',
+    'sourceDisplay',
+  ]);
+  const choices = requireArray(question.choices, parseChoice);
+  if (
+    choices.length < 2 ||
+    new Set(choices.map((choice) => choice.id)).size !== choices.length ||
+    new Set(choices.map((choice) => choice.choiceNo)).size !== choices.length
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_CHOICES_INVALID');
+  }
+  return {
+    sequence: requireInteger(question.sequence, 1),
+    questionId: requirePositiveCbtId(question.questionId, 'questionId'),
+    questionRevisionId: requirePositiveCbtId(
+      question.questionRevisionId,
+      'questionRevisionId',
+    ),
+    subjectName: requireString(question.subjectName),
+    body: requireString(question.body),
+    choices,
+    assets: requireArray(question.assets, requireControlledAsset),
+    sourceDisplay: requireNullableString(question.sourceDisplay),
+  };
+}
+
+function parsePrintableQuestions(
+  value: unknown,
+  expectedCount: number,
+): PrintQuestion[] {
+  const questions = requireArray(value, parsePrintQuestion);
+  if (
+    questions.length !== expectedCount ||
+    new Set(questions.map((question) => question.sequence)).size !== questions.length ||
+    new Set(questions.map((question) => question.questionId)).size !== questions.length ||
+    new Set(questions.map((question) => question.questionRevisionId)).size !== questions.length
+  ) {
+    throw new CbtContractError('CBT_PRINTABLE_QUESTIONS_INVALID');
+  }
+  return questions;
+}
+
+function requirePrintableChoiceNo(value: unknown): number {
+  return requireInteger(value, 1);
+}
+
+function parsePrintAnswer(value: unknown): PrintAnswer {
+  const answer = requireRecord(value);
+  requireExactKeys(answer, ['sequence', 'correctChoiceNo']);
+  return {
+    sequence: requireInteger(answer.sequence, 1),
+    correctChoiceNo: requirePrintableChoiceNo(answer.correctChoiceNo),
+  };
+}
+
+function parsePrintExplanation(value: unknown): PrintExplanation {
+  const answer = requireRecord(value);
+  requireExactKeys(answer, [
+    'sequence',
+    'correctChoiceNo',
+    'explanation',
+    'userChoiceNo',
+  ]);
+  return {
+    sequence: requireInteger(answer.sequence, 1),
+    correctChoiceNo: requirePrintableChoiceNo(answer.correctChoiceNo),
+    explanation: requireNullableString(answer.explanation),
+    userChoiceNo:
+      answer.userChoiceNo === null ? null : requirePrintableChoiceNo(answer.userChoiceNo),
+  };
+}
+
+function requireAlignedPrintableAnswers<TAnswer extends PrintAnswer>(
+  questions: readonly PrintQuestion[],
+  answers: TAnswer[],
+): TAnswer[] {
+  if (answers.length !== questions.length) {
+    throw new CbtContractError('CBT_PRINTABLE_ANSWERS_INVALID');
+  }
+  answers.forEach((answer, index) => {
+    const question = questions[index];
+    if (
+      question === undefined ||
+      answer.sequence !== question.sequence ||
+      !question.choices.some((choice) => choice.choiceNo === answer.correctChoiceNo)
+    ) {
+      throw new CbtContractError('CBT_PRINTABLE_ANSWERS_INVALID');
+    }
+    if (
+      'userChoiceNo' in answer &&
+      answer.userChoiceNo !== null &&
+      !question.choices.some((choice) => choice.choiceNo === answer.userChoiceNo)
+    ) {
+      throw new CbtContractError('CBT_PRINTABLE_ANSWERS_INVALID');
+    }
+  });
+  return answers;
+}
+
+export function parsePrintablePreview(value: unknown): PrintablePreview {
+  const preview = requireRecord(value);
+  const set = parsePrintableSetMeta(preview.set);
+  const questions = parsePrintableQuestions(preview.questions, set.questionCount);
+
+  if (set.answerMode === 'QUESTIONS_ONLY') {
+    requireExactKeys(preview, ['set', 'questions']);
+    return {
+      set: { ...set, answerMode: 'QUESTIONS_ONLY' },
+      questions,
+    };
+  }
+
+  if (set.answerMode === 'SEPARATE_ANSWER_KEY') {
+    requireExactKeys(preview, ['set', 'questions', 'answerKey']);
+    const answerKey = requireAlignedPrintableAnswers(
+      questions,
+      requireArray(preview.answerKey, parsePrintAnswer),
+    );
+    return {
+      set: { ...set, answerMode: 'SEPARATE_ANSWER_KEY' },
+      questions,
+      answerKey,
+    };
+  }
+
+  requireExactKeys(preview, ['set', 'questions', 'answers']);
+  const answers = requireAlignedPrintableAnswers(
+    questions,
+    requireArray(preview.answers, parsePrintExplanation),
+  );
+  return {
+    set: { ...set, answerMode: 'ANSWER_AND_EXPLANATION' },
+    questions,
+    answers,
   };
 }
