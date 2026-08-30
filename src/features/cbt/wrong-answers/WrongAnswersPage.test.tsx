@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { loginReturnStore } from '../../../app/session/loginReturnStore';
 import { wrongAnswerContract, wrongRetryContract } from '../../../test/fixtures/cbtFixtures';
 import { renderAppAt, testServer, waitForRouterIdle } from '../../../test/render';
 import { cbtApi } from '../api/cbtApi';
+import type { WrongAnswerRow } from '../api/contracts';
 import { toggleWrongAnswerSelection } from './WrongAnswerSelection';
 import { wrongAnswersRenderKey } from './WrongAnswersPage';
 
@@ -18,6 +19,22 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
   return { promise, resolve };
+}
+
+function activeWrongAnswerRows(from: number, to: number): WrongAnswerRow[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => {
+    const questionId = from + index;
+    return {
+      questionId,
+      currentQuestionRevisionId: questionId + 10_000,
+      status: 'ACTIVE',
+      wrongCount: 1,
+      lastWrongAt: '2026-08-01T00:00:00Z',
+      subjectName: '선택 상한 과목',
+      bodyPreview: `Question ${questionId}`,
+      correctedSinceLastWrong: false,
+    };
+  });
 }
 
 function IdentityControl() {
@@ -41,6 +58,17 @@ describe('wrong answer selection order', () => {
     expect(wrongAnswersRenderKey('owner-b', 'ALL', 20)).not.toBe(loaded);
     expect(wrongAnswersRenderKey('owner-a', 'ACTIVE', 20)).not.toBe(loaded);
     expect(wrongAnswersRenderKey('owner-a', 'ALL', 50)).not.toBe(loaded);
+  });
+
+  it('keeps the first 200 active IDs in request order and rejects the 201st', () => {
+    const firstTwoHundred = Array.from({ length: 200 }, (_, index) => index + 1);
+    const selection = firstTwoHundred.reduce(
+      (current, questionId) => toggleWrongAnswerSelection(current, questionId, true, true),
+      [] as number[],
+    );
+
+    expect(selection).toEqual(firstTwoHundred);
+    expect(toggleWrongAnswerSelection(selection, 201, true, true)).toEqual(firstTwoHundred);
   });
 });
 
@@ -127,6 +155,42 @@ describe('account wrong answers', () => {
     expect(router.state.location.search).toBe('?type=WRONG&questionIds=502,501');
     expect(await screen.findByRole('heading', { name: '인쇄 구성' })).toBeVisible();
   });
+
+  it('keeps retry and print entries at 200 after a 201st active row is loaded on a later page', async () => {
+    const expectedIds = Array.from({ length: 200 }, (_, index) => index + 1);
+    const list = vi.spyOn(cbtApi, 'listWrongAnswers')
+      .mockResolvedValueOnce({ items: activeWrongAnswerRows(1, 100), nextCursor: 'after-100' })
+      .mockResolvedValueOnce({ items: activeWrongAnswerRows(101, 200), nextCursor: 'after-200' })
+      .mockResolvedValueOnce({ items: activeWrongAnswerRows(201, 201), nextCursor: null });
+    const retry = vi.spyOn(cbtApi, 'createWrongRetry').mockReturnValue(new Promise(() => undefined));
+    const { router } = renderAppAt('/cbt/wrong-answers', { session: 'authenticated' });
+    await waitForRouterIdle(router);
+
+    const firstPage = await screen.findAllByRole('checkbox');
+    expect(firstPage).toHaveLength(100);
+    act(() => { firstPage.forEach((checkbox) => checkbox.click()); });
+    fireEvent.click(screen.getByRole('button', { name: '오답 더 보기' }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await screen.findByRole('checkbox', { name: 'Question 200 선택' });
+    const firstTwoPages = screen.getAllByRole('checkbox');
+    expect(firstTwoPages).toHaveLength(200);
+    act(() => { firstTwoPages.slice(100).forEach((checkbox) => checkbox.click()); });
+    fireEvent.click(screen.getByRole('button', { name: '오답 더 보기' }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+
+    const overflow = await screen.findByRole('checkbox', { name: 'Question 201 선택' });
+    fireEvent.click(overflow);
+    expect(overflow).not.toBeChecked();
+    expect(screen.getByRole('alert')).toHaveTextContent('한 번에 최대 200개까지 선택할 수 있습니다.');
+
+    const printEntry = screen.getByRole('link', { name: '선택 오답 인쇄 구성' });
+    const printIds = new URLSearchParams(printEntry.getAttribute('href')?.split('?')[1]).get('questionIds');
+    expect(printIds?.split(',').map(Number)).toEqual(expectedIds);
+
+    fireEvent.click(screen.getByRole('button', { name: '선택 문항 다시 풀기' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    expect(retry.mock.calls[0]![0]).toEqual(expectedIds);
+  }, 15_000);
 
   it('adopts resolve response, prevents duplicate resolve, and preserves unrelated selection', async () => {
     const rows = wrongAnswerContract.data.items;

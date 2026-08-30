@@ -6,7 +6,7 @@ import { clearIdempotencyKey, getOrCreateIdempotencyKey } from '../../../app/api
 import { useAuthSession } from '../../../app/session/AuthSession';
 import { cbtApi } from '../api/cbtApi';
 import type { WrongAnswerRow, WrongAnswerStatus } from '../api/contracts';
-import { toggleWrongAnswerSelection } from './WrongAnswerSelection';
+import { MAX_WRONG_ANSWER_SELECTION, toggleWrongAnswerSelection } from './WrongAnswerSelection';
 
 export function wrongAnswersRenderKey(owner: string, status: WrongAnswerStatus | 'ALL', size: number) {
   return `${owner}:${status}:${size}`;
@@ -220,9 +220,10 @@ export function WrongAnswersPage() {
       <ul aria-label="오답 목록">{visibleRows.map((row) => <li key={row.questionId}><article>
         <h2>{row.bodyPreview}</h2><p>{row.subjectName}</p><p>오답 횟수: {row.wrongCount}</p><p>마지막 오답: {row.lastWrongAt}</p>
         {row.correctedSinceLastWrong ? <p>정답이 정정된 문항</p> : null}
-        {row.status === 'ACTIVE' ? <><label><input type="checkbox" checked={visibleSelection.includes(row.questionId)} onChange={(event) => changeSelection(row, event.target.checked)} />{row.bodyPreview} 선택</label><button type="button" disabled={resolvingKeys.includes(`${owner}:${row.questionId}`)} onClick={() => resolveRow(row)}>해결 처리</button></> : <p>해결됨</p>}
+        {row.status === 'ACTIVE' ? <><label><input type="checkbox" checked={visibleSelection.includes(row.questionId)} disabled={visibleSelection.length >= MAX_WRONG_ANSWER_SELECTION && !visibleSelection.includes(row.questionId)} onChange={(event) => changeSelection(row, event.target.checked)} />{row.bodyPreview} 선택</label><button type="button" disabled={resolvingKeys.includes(`${owner}:${row.questionId}`)} onClick={() => resolveRow(row)}>해결 처리</button></> : <p>해결됨</p>}
       </article></li>)}</ul>
       {nextCursor !== null ? <button type="button" disabled={loadState === 'loading'} onClick={() => load(nextCursor)}>오답 더 보기</button> : null}
+      {visibleSelection.length >= MAX_WRONG_ANSWER_SELECTION ? <p role="alert">한 번에 최대 200개까지 선택할 수 있습니다.</p> : null}
       {visibleSelection.length > 0 && retryState === 'idle' ? <button type="button" onClick={submitSelection}>선택 문항 다시 풀기</button> : null}
       {viewCurrent && retryState === 'running' ? <p role="status">재응시를 만들고 있습니다.</p> : null}
       {viewCurrent && retryState === 'uncertain' ? <><p role="alert">재응시 생성 결과를 확인하지 못했습니다.</p><button type="button" onClick={() => retryOperationRef.current && runRetry(retryOperationRef.current)}>같은 요청으로 다시 시도</button></> : null}
