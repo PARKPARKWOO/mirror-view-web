@@ -318,6 +318,14 @@ export function useAttemptController(attemptId: number): AttemptController {
             return;
           }
           applyAction({ type: 'PRACTICE_CHECK_SUCCEEDED', qid, feedback });
+          if (
+            feedback.attemptStatus === 'SUBMITTED' &&
+            !navigationRequestedRef.current
+          ) {
+            submitLatchedRef.current = true;
+            navigationRequestedRef.current = true;
+            await navigate(`/cbt/attempts/${attemptId}/result`);
+          }
         } catch (error) {
           if (!mountedRef.current || terminalRef.current) return;
           if (!handleExpired(error)) setCheckError(qid, true);
@@ -327,7 +335,15 @@ export function useAttemptController(attemptId: number): AttemptController {
         }
       })();
     },
-    [applyAction, attemptId, flushLane, handleExpired, publishChecking, setCheckError],
+    [
+      applyAction,
+      attemptId,
+      flushLane,
+      handleExpired,
+      navigate,
+      publishChecking,
+      setCheckError,
+    ],
   );
 
   const setActiveQuestion = useCallback(

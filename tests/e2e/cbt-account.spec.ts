@@ -10,6 +10,7 @@ import {
   userSessionContract,
   wrongAnswerContract,
   wrongRetryAttemptDetailContract,
+  wrongRetryAttemptResultContract,
   wrongRetryContract,
   wrongRetrySavedAnswerContract,
 } from '../../src/test/fixtures/cbtFixtures';
@@ -29,6 +30,7 @@ const APP_ORIGIN = 'http://127.0.0.1:4173';
 const ATTEMPT_SECRET_KEY = 'mirror-view.cbt.attempt-secrets.v1';
 const PENDING_CLAIM_KEY = 'mirror-view.cbt.pending-claim.v1';
 const LOGIN_RETURN_KEY = 'mirror-view.auth.return-to.v1';
+const SEED_WINDOW_NAME = 'mirror-view-cbt-e2e-seeded';
 const GUEST_ATTEMPT_ID = guestAttemptCreateContract.data.attemptId;
 const RETRY_ATTEMPT_ID = wrongRetryContract.data.attemptId;
 const RETRY_QUESTION = wrongRetryAttemptDetailContract.data.questions[0];
@@ -58,7 +60,14 @@ function wrongListRoute(id: string, response: unknown): CbtScenarioRoute {
 
 async function seedGuestAttempt(page: Page): Promise<void> {
   await page.addInitScript(
-    ({ storageKey, attemptId, token, expiresAt }) => {
+    ({ storageKey, attemptId, token, expiresAt, initialPath, seedWindowName }) => {
+      if (
+        window.location.pathname !== initialPath ||
+        window.name === seedWindowName
+      ) {
+        return;
+      }
+      window.name = seedWindowName;
       window.sessionStorage.setItem(
         storageKey,
         JSON.stringify({ [attemptId]: { token, expiresAt } }),
@@ -69,6 +78,8 @@ async function seedGuestAttempt(page: Page): Promise<void> {
       attemptId: GUEST_ATTEMPT_ID,
       token: guestAttemptCreateContract.data.guestToken,
       expiresAt: guestAttemptCreateContract.data.expiresAt,
+      initialPath: `/cbt/attempts/${GUEST_ATTEMPT_ID}/result`,
+      seedWindowName: SEED_WINDOW_NAME,
     },
   );
 }
@@ -233,7 +244,7 @@ test('claims a submitted guest result through the real login handoff', async ({ 
 test('retries one wrong answer and returns to its resolved row', async ({ page }) => {
   await prepareCbtBrowser(page, START_TIME);
   const state = await installCbtScenario(page, [
-    sessionRoute('session'),
+    { ...sessionRoute('session'), minCalls: 2, maxCalls: 2 },
     wrongListRoute('wrong-list-active', wrongAnswerContract),
     {
       id: 'create-retry',
@@ -266,6 +277,13 @@ test('retries one wrong answer and returns to its resolved row', async ({ page }
       headers: { jsonContent: true },
       response: canonicalJson(correctPracticeCheckContract),
     },
+    {
+      id: 'retry-result',
+      method: 'GET',
+      path: `/api/v1/cbt/attempts/${RETRY_ATTEMPT_ID}/result`,
+      body: noBody,
+      response: canonicalJson(wrongRetryAttemptResultContract),
+    },
     wrongListRoute('wrong-list-resolved', resolvedWrongAnswerContract),
   ]);
 
@@ -279,8 +297,13 @@ test('retries one wrong answer and returns to its resolved row', async ({ page }
   await page.getByRole('radio', { name: '1. Gamma' }).check();
   await expect.poll(() => state.count('retry-save')).toBe(1);
   await page.getByRole('button', { name: '1번 정답 확인' }).click();
-  await expect(page.getByText('정답입니다.')).toBeVisible();
-  await page.goBack();
+  await expect(page).toHaveURL(
+    new RegExp(`/cbt/attempts/${RETRY_ATTEMPT_ID}/result$`),
+  );
+  await expect(page.getByRole('heading', { name: '응시 결과' })).toBeVisible();
+  await expect(page.getByText('1 / 1')).toBeVisible();
+  await expect(page.getByText('서버 판정: 정답')).toBeVisible();
+  await page.goto('/cbt/wrong-answers');
 
   await expect(page).toHaveURL(/\/cbt\/wrong-answers$/);
   await expect(page.getByRole('heading', { name: '오답 노트' })).toBeVisible();
@@ -289,6 +312,7 @@ test('retries one wrong answer and returns to its resolved row', async ({ page }
   expect(state.count('create-retry')).toBe(1);
   expect(state.count('retry-save')).toBe(1);
   expect(state.count('retry-check')).toBe(1);
+  expect(state.count('retry-result')).toBe(1);
   expect(state.externalRequestCount()).toBe(0);
   await assertBrowserSurfaceHealthy(page, state);
   state.assertSatisfied();

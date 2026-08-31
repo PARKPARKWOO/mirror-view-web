@@ -359,7 +359,7 @@ describe('practice feedback and EXAM nondisclosure', () => {
     expect(document.body.textContent).not.toContain('Delta is correct.');
   });
 
-  it('keeps final practice feedback visible when the server check submits the attempt', async () => {
+  it('automatically opens the result when the final practice check submits the attempt', async () => {
     vi.mocked(cbtApi.checkAnswer).mockResolvedValue(
       feedbackFixture(91, 71, {
         outcome: 'CORRECT',
@@ -368,17 +368,15 @@ describe('practice feedback and EXAM nondisclosure', () => {
       }),
     );
 
-    renderAttempt();
+    const { router } = renderAttempt();
     await waitForPracticePlayer();
     fireEvent.click(screen.getByRole('button', { name: '1번 정답 확인' }));
 
-    expect(await screen.findByText('Alpha is correct.')).toBeVisible();
-    expect(screen.getByRole('link', { name: '응시 결과로 이동' })).toHaveAttribute(
-      'href',
-      '/cbt/attempts/41/result',
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/cbt/attempts/41/result'),
     );
-    expect(screen.getByRole('radio', { name: '1. Alpha' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: '응시 제출' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '숫자 결과 화면' })).toBeVisible();
+    expect(cbtApi.checkAnswer).toHaveBeenCalledTimes(1);
     expect(cbtApi.submitAttempt).not.toHaveBeenCalled();
   });
 

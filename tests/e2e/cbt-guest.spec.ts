@@ -44,7 +44,7 @@ function commonPaperRoutes(): CbtScenarioRoute[] {
       path: `/api/v1/cbt/papers/${PAPER_ID}`,
       body: noBody,
       response: canonicalJson(catalogPaperDetailContract),
-      minCalls: 2,
+      minCalls: 1,
       maxCalls: 2,
     },
   ];
@@ -128,8 +128,6 @@ test('guest practice checks question two and opens its submitted result', async 
   await page.getByRole('radio', { name: '1. Gamma' }).check();
   await expect.poll(() => state.count('save-answer')).toBe(1);
   await page.getByRole('button', { name: '2번 정답 확인' }).click();
-  await expect(page.getByText('오답입니다.')).toBeVisible();
-  await page.getByRole('link', { name: '응시 결과로 이동' }).click();
 
   await expect(page).toHaveURL(/\/cbt\/attempts\/41\/result$/);
   await expect(page.getByRole('heading', { name: '응시 결과' })).toBeVisible();

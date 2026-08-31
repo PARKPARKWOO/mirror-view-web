@@ -55,6 +55,11 @@ const GENERIC_REJECTION = JSON.stringify({
   message: 'Scenario request rejected.',
 });
 
+function diagnosticRouteId(routeId: string): string {
+  const sanitized = routeId.replace(/[^A-Za-z0-9._:-]/g, '_').slice(0, 64);
+  return sanitized === '' ? 'unknown-route' : sanitized;
+}
+
 function sameJson(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
@@ -339,18 +344,40 @@ export async function installCbtScenario(
     consoleErrorCount: () => consoleErrors,
     events: () => [...sanitizedEvents],
     assertSatisfied: () => {
-      const incomplete = routes.some((route) => {
+      const incomplete = routes.flatMap((route) => {
         const count = counts.get(route.id) ?? 0;
-        return count < minCallsFor(route) || count > maxCallsFor(route);
+        const minimum = minCallsFor(route);
+        const maximum = maxCallsFor(route);
+        return count < minimum || count > maximum
+          ? [`${diagnosticRouteId(route.id)}:${count}/${minimum}-${maximum}`]
+          : [];
       });
+      const rejectedCounts = new Map<string, number>();
+      for (const event of sanitizedEvents) {
+        if (event.outcome !== 'rejected') continue;
+        const routeId = diagnosticRouteId(event.routeId);
+        rejectedCounts.set(routeId, (rejectedCounts.get(routeId) ?? 0) + 1);
+      }
+      const rejected = [...rejectedCounts.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([routeId, count]) => `${routeId}:${count}`);
       if (
-        incomplete ||
+        incomplete.length !== 0 ||
         rejectedRequests !== 0 ||
         externalRequests !== 0 ||
         pageErrors !== 0 ||
         consoleErrors !== 0
       ) {
-        throw new Error('E2E_SCENARIO_UNSATISFIED');
+        throw new Error(
+          [
+            'E2E_SCENARIO_UNSATISFIED',
+            `incomplete=${incomplete.join(',') || 'none'}`,
+            `rejected=${rejected.join(',') || 'none'}`,
+            `external=${externalRequests}`,
+            `pageErrors=${pageErrors}`,
+            `consoleErrors=${consoleErrors}`,
+          ].join(' '),
+        );
       }
     },
   };
